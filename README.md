@@ -1,4 +1,10 @@
-# Relay
+<p align="center">
+  <a href="https://github.com/oeirughrepuiohg/relay">
+    <img src="./icons/192.png" width="80" height="80" alt="Relay logo" />
+  </a>
+</p>
+
+<h1 align="center">Relay</h1>
 
 Unofficial desktop fork of [T3 Code](https://github.com/pingdotgg/t3code). Independent of T3 Tools, Inc. and neither endorsed nor maintained by them.
 
