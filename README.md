@@ -19,4 +19,6 @@ Quit other desktop instances before starting Relay. They may share settings and 
 - **AppImage** — Keep the file writable and select the nightly update channel.
 - **macOS** — The current build is ad-hoc signed and hasn’t been notarized by Apple. Install updates manually.
 
+Mac builds after nightly 6833 use the same macOS Keychain storage name as T3 Code to read the shared connection catalog. macOS may ask you to allow Relay to access **t3code Safe Storage**. If you decline, your saved environments may appear missing. Quit Relay before adding connections if you want to keep the existing catalog.
+
 The source is MIT licensed. See LICENSE for upstream attribution.

@@ -12,8 +12,9 @@ for directory in ("apps/web/src", "apps/desktop/src", "apps/web/public", "apps/w
         s = p.read_text()
         result = s.replace("T3 Code", "Relay").replace("T3-Code-", "Relay-")
         if p.name == "build-desktop-artifact.ts":
+            # Electron uses the package name for the shared catalog’s macOS Keychain storage.
             result = (result.replace('const DESKTOP_APP_ID = "com.t3tools.t3code"', 'const DESKTOP_APP_ID = "io.github.oeirughrepuiohg.relay"')
-                      .replace('name: "t3code",','name: "relay-desktop",')
+                      .replace('name: "t3code",','name: options.platform === "mac" ? "t3code" : "relay-desktop",')
                       .replace('target === "AppImage" ? [target, "deb"] : [target]', '[target]')
                       .replace('homepage: "https://t3.codes"', 'homepage: "https://github.com/oeirughrepuiohg/relay"')
                       .replace('author: "T3 Tools"', 'author: "Relay contributors"'))

@@ -67,10 +67,16 @@ jobs:
           lipo "$binary" -archs
           lipo "$binary" -verify_arch arm64
           codesign -dv "$app"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = io.github.oeirughrepuiohg.relay
+          ELECTRON_RUN_AS_NODE=1 "$binary" -e '
+            const pkg = require(process.argv[1]);
+            require("node:assert/strict").equal(pkg.name, "t3code", "macOS Keychain storage name changed");
+          ' "$app/Contents/Resources/app.asar/package.json"
       - if: runner.os == 'Linux'
         run: |
           test -s out/nightly-linux.yml
           out/*.AppImage --appimage-extract resources/app-update.yml
+          grep -Fx 'updaterCacheDirName: relay-desktop-updater' squashfs-root/resources/app-update.yml
           grep -Fx 'repo: relay' squashfs-root/resources/app-update.yml
           grep -Fx 'owner: oeirughrepuiohg' squashfs-root/resources/app-update.yml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -99,6 +105,10 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if gh release view "v$(cat version)" >/dev/null 2>&1; then
+            echo "Release already published. Keeping the original assets."
+            exit 0
+          fi
           cd out
           sha256sum * > SHA256SUMS
           gh release create "v$(cat ../version)" --target "$GITHUB_SHA" --prerelease --title "Relay $(cat ../version)" --notes "Unofficial fork based on T3 Code. Linux x64 AppImage and Apple Silicon zip. Mac build is ad-hoc signed and not notarized." ./*
