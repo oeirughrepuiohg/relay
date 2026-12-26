@@ -1,6 +1,6 @@
 diff --git a/apps/web/src/components/chat/EditActivity.test.ts b/apps/web/src/components/chat/EditActivity.test.ts
 new file mode 100644
-index 00000000..7c735912
+index 0000000..7c73591
 --- /dev/null
 +++ b/apps/web/src/components/chat/EditActivity.test.ts
 @@ -0,0 +1,32 @@
@@ -38,7 +38,7 @@ index 00000000..7c735912
 +});
 diff --git a/apps/web/src/components/chat/EditCards.d.ts b/apps/web/src/components/chat/EditCards.d.ts
 new file mode 100644
-index 00000000..c029110b
+index 0000000..c029110
 --- /dev/null
 +++ b/apps/web/src/components/chat/EditCards.d.ts
 @@ -0,0 +1,9 @@
@@ -53,14 +53,15 @@ index 00000000..c029110b
 +export function EditSummary(props: { id: string }): ReactElement | null;
 diff --git a/apps/web/src/components/chat/EditCards.jsx b/apps/web/src/components/chat/EditCards.jsx
 new file mode 100644
-index 00000000..2298bee3
+index 0000000..70b6e55
 --- /dev/null
 +++ b/apps/web/src/components/chat/EditCards.jsx
-@@ -0,0 +1,414 @@
+@@ -0,0 +1,485 @@
 +import { useGT } from "gt-react";
 +import * as React from "react";
-+import { useCheckpointDiff } from "../../state/queries";
++import { useCheckpointDiff, useTurnItemDetail } from "../../state/queries";
 +import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
++import { toolCallDiff } from "../../lib/toolCallDiff";
 +import { TimelineRowCtx } from "./timelineRowContext";
 +
 +const Cards = React.createContext(null);
@@ -71,13 +72,38 @@ index 00000000..2298bee3
 +    deletions = 0,
 +    inHunk = false;
 +  for (const line of diff.split("\n")) {
-+    if (line.startsWith("diff --git ")) inHunk = false;
++    if (line.startsWith("diff --git ") || line.startsWith("Index: ")) inHunk = false;
 +    if (line.startsWith("@@ ")) inHunk = true;
 +    if (!inHunk) continue;
 +    if (line.startsWith("+")) additions++;
 +    if (line.startsWith("-")) deletions++;
 +  }
 +  return inHunk ? { additions, deletions } : {};
++}
++
++function splitPatches(diff) {
++  return diff?.split(/(?=^(?:diff --git |Index: ))/m).filter((part) => part.trim().length > 0);
++}
++
++function patchMatchesPath(part, path) {
++  const header = part.split(/^@@ /m, 1)[0];
++  const renamed = header.match(/^rename to (.+)$/m)?.[1];
++  if (renamed) return renamed.replace(/^"|"$/g, "") === path;
++  const indexed = header.match(/^Index: (.+)$/m)?.[1];
++  if (indexed && indexed.replaceAll("\\", "/").replace(/^\.\//, "").trimEnd() === path) return true;
++  const target = header.match(/^\+\+\+ (.+)$/m)?.[1];
++  const name = target && target !== "/dev/null" ? target : header.match(/^--- (.+)$/m)?.[1];
++  if (name) {
++    const clean = name
++      .split("\t")[0]
++      .replace(/^"|"$/g, "")
++      .replaceAll("\\", "/")
++      .replace(/^[ab]\//, "")
++      .replace(/^\.\//, "")
++      .trimEnd();
++    if (clean === path || clean.endsWith("/" + path)) return true;
++  }
++  return header.startsWith("diff --git a/" + path + " b/" + path + "\n");
 +}
 +
 +// Streaming replies replace the entries array while completed patches stay unchanged.
@@ -87,7 +113,7 @@ index 00000000..2298bee3
 +  if (cached && cached.root === root) return cached.files;
 +  const item = projected.item;
 +  const changes = item.changes?.length ? item.changes : [{ path: item.fileName }];
-+  const parts = item.diffStr?.split(/(?=^diff --git )/m);
++  const parts = splitPatches(item.diffStr);
 +  const files = changes.map(({ path }, index) => {
 +    const diff = parts?.length === changes.length ? parts[index] : undefined;
 +    const stats =
@@ -146,7 +172,7 @@ index 00000000..2298bee3
 +    if (id === props.runningRunId) continue;
 +    const message = run.checkpoint?.assistantMessageId ?? run.message;
 +    if (!message) continue;
-+    const net = run.checkpoint?.files;
++    const net = run.checkpoint?.files?.length ? run.checkpoint.files : null;
 +    const files = net
 +      ? net.map((file) => ({
 +          ...file,
@@ -211,10 +237,41 @@ index 00000000..2298bee3
 +}
 +
 +function Patch({ edit }) {
-+  const item = edit.projected.item;
++  const wireItem = edit.projected.item;
 +  const ctx = React.use(TimelineRowCtx);
-+  const parts = item.diffStr?.split(/(?=^diff --git )/m);
-+  const diff = parts?.length === (item.changes?.length || 1) ? parts[edit.index] : null;
++  const hasInline = Boolean(
++    wireItem.diffStr || wireItem.oldStr != null || wireItem.newStr != null,
++  );
++  const environmentId = ctx.activeThreadEnvironmentId ?? ctx.threadRef?.environmentId ?? null;
++  const detail = useTurnItemDetail(
++    !hasInline && environmentId
++      ? {
++          environmentId,
++          threadId: edit.projected.sourceThreadId,
++          itemId: edit.projected.sourceItemId,
++          revision: turnItemDetailRevision(wireItem),
++        }
++      : null,
++    ctx.turnItemSource?.detail,
++  );
++  const fetchedItem = detail.data?.item;
++  const item = fetchedItem?.type === "file_change" ? fetchedItem : wireItem;
++  const pending = !hasInline && environmentId !== null && fetchedItem === undefined && detail.isPending;
++  const rendered = pending ? null : toolCallDiff(item, ctx.workspaceRoot ?? ctx.markdownCwd);
++  const fullPatch = rendered?.patch;
++  const changeCount = item.changes?.length || 1;
++  let diff = null;
++  if (fullPatch) {
++    if (changeCount <= 1) {
++      diff = fullPatch;
++    } else {
++      const parts = splitPatches(fullPatch);
++      diff =
++        (parts?.length === changeCount ? parts[edit.index] : null) ??
++        parts?.find((part) => patchMatchesPath(part, edit.path)) ??
++        null;
++    }
++  }
 +  const open =
 +    ctx.onOpenToolDiff &&
 +    React.createElement(
@@ -226,11 +283,19 @@ index 00000000..2298bee3
 +          ctx.onOpenToolDiff({
 +            threadId: edit.projected.sourceThreadId,
 +            itemId: edit.projected.sourceItemId,
-+            revision: turnItemDetailRevision(item),
++            revision: turnItemDetailRevision(wireItem),
 +          }),
 +      },
 +      "Open diff",
 +    );
++  if (pending) {
++    return React.createElement(
++      "div",
++      { style: { padding: "4px 8px 8px" } },
++      React.createElement("p", { role: "status" }, "Loading changes…"),
++      open,
++    );
++  }
 +  return React.createElement(Preview, { diff, open });
 +}
 +
@@ -364,7 +429,10 @@ index 00000000..2298bee3
 +    file.turn != null
 +      ? React.createElement(SavedPatch, { file })
 +      : file.history.map((edit) =>
-+          React.createElement(Patch, { key: edit.projected.sourceItemId, edit }),
++          React.createElement(Patch, {
++            key: edit.projected.sourceItemId + ":" + edit.index,
++            edit,
++          }),
 +        ),
 +  );
 +}
@@ -431,7 +499,10 @@ index 00000000..2298bee3
 +    expanded && !file.history.length && React.createElement(SavedPatch, { file }),
 +    expanded &&
 +      file.history.map((edit) =>
-+        React.createElement(Patch, { key: edit.projected.sourceItemId, edit }),
++        React.createElement(Patch, {
++          key: edit.projected.sourceItemId + ":" + edit.index,
++          edit,
++        }),
 +      ),
 +  );
 +}
@@ -472,10 +543,10 @@ index 00000000..2298bee3
 +  );
 +}
 diff --git a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-index b8e871d0..1aa581c0 100644
+index b8e871d..4e943c4 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-@@ -3282 +3282,32 @@ it("fills a secret request field that holds only whitespace from a composer past
+@@ -3282 +3282,124 @@ it("fills a secret request field that holds only whitespace from a composer past
  });
 +
 +it("opens an edit card from a saved checkpoint without any tool rows", async () => {
@@ -508,8 +579,100 @@ index b8e871d0..1aa581c0 100644
 +  await row.click();
 +  await expect.element(row).toHaveAttribute("aria-expanded", "false");
 +});
++
++it("fetches stripped file_change detail on expand and keeps files changed when checkpoint has no tracked files", async () => {
++  setup();
++  const { threadId, runId, base } = makeStreamingTimelineFixture();
++  const wireItem = {
++    ...base("item-edit-1", runId, 0),
++    type: "file_change" as const,
++    fileName: "relay-review-src/apps/web/src/ConnectionsSettings.tsx",
++    additions: 1,
++    deletions: 1,
++  };
++  const fullItem = {
++    ...wireItem,
++    diffStr: [
++      "Index: relay-review-src/apps/web/src/ConnectionsSettings.tsx",
++      "===================================================================",
++      "--- relay-review-src/apps/web/src/ConnectionsSettings.tsx",
++      "+++ relay-review-src/apps/web/src/ConnectionsSettings.tsx",
++      "@@ -1,2 +1,2 @@",
++      '-const title = "Sharing & access";',
++      '+const title = "Machines";',
++      "",
++    ].join("\n"),
++  };
++  const projectedItem = {
++    position: 0,
++    visibility: "local" as const,
++    sourceThreadId: threadId,
++    sourceItemId: wireItem.id,
++    item: wireItem,
++  };
++  environmentQuery.error = null;
++  environmentQuery.data = { item: fullItem };
++  await using screen = await renderTimeline(
++    [
++      {
++        id: "work-edit-1",
++        kind: "work",
++        createdAt: CREATED_AT,
++        entry: {
++          id: "work-edit-1",
++          createdAt: CREATED_AT,
++          runId,
++          label: "Edited ConnectionsSettings.tsx",
++          tone: "tool",
++          itemType: "file_change",
++          toolLifecycleStatus: "completed",
++          projectedItem,
++        },
++      },
++      message("Done editing.", { role: "assistant", runId }, "nested-finished"),
++    ],
++    {
++      onOpenToolDiff: () => {},
++      turnItemSource: {
++        detail: () => Atom.make(AsyncResult.success({ item: fullItem })),
++      },
++      turnDiffSummaries: [
++        {
++          runId,
++          checkpointTurnCount: 1,
++          checkpointRef: CheckpointRef.make("empty-parent"),
++          status: "ready",
++          completedAt: CREATED_AT,
++          assistantMessageId: MessageId.make("nested-finished"),
++          files: [],
++        },
++      ],
++    },
++  );
++  // Summary box stays visible even when the parent git checkpoint reports zero tracked files.
++  expect(screen.text()).toContain("1 file changed");
++  const summaryRow = page.getByRole("button", {
++    name: /relay-review-src\/apps\/web\/src\/ConnectionsSettings\.tsx/,
++  });
++  await expect.element(summaryRow).toBeVisible();
++  await summaryRow.click();
++  await expect.element(summaryRow).toHaveAttribute("aria-expanded", "true");
++  expect(screen.text()).toContain('+const title = "Machines";');
++  expect(screen.text()).toContain('-const title = "Sharing & access";');
++  await summaryRow.click();
++  await expect.element(summaryRow).toHaveAttribute("aria-expanded", "false");
++
++  // Expanding the inline Edited work row also fetches stripped diff detail instead of showing only "Open diff".
++  await page.getByRole("button", { name: /Worked for/ }).click();
++  const editedRow = page.getByRole("button", { name: /Edited ConnectionsSettings\.tsx/ });
++  await expect.element(editedRow).toBeVisible();
++  await editedRow.click();
++  await expect.element(editedRow).toHaveAttribute("aria-expanded", "true");
++  expect(screen.text()).toContain('+const title = "Machines";');
++  expect(screen.text()).toContain('-const title = "Sharing & access";');
++});
 diff --git a/apps/web/src/components/chat/MessagesTimeline.logic.ts b/apps/web/src/components/chat/MessagesTimeline.logic.ts
-index 78c17ed7..134d8a9f 100644
+index 78c17ed..134d8a9 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.logic.ts
 +++ b/apps/web/src/components/chat/MessagesTimeline.logic.ts
 @@ -1983,2 +1983,3 @@ export function deriveMessagesTimelineRows(
@@ -539,7 +702,7 @@ index 78c17ed7..134d8a9f 100644
 +  );
 +}
 diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
-index 37e37421..93cafedc 100644
+index 37e3742..93cafed 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.tsx
 @@ -1 +1,2 @@
@@ -574,7 +737,7 @@ index 37e37421..93cafedc 100644
 +    separateCommands: toolCallVisibility === "showAll",
      timelineEntries,
 diff --git a/apps/web/src/components/chat/TimelineAssistantRows.tsx b/apps/web/src/components/chat/TimelineAssistantRows.tsx
-index 87205d86..613ba447 100644
+index 87205d8..613ba44 100644
 --- a/apps/web/src/components/chat/TimelineAssistantRows.tsx
 +++ b/apps/web/src/components/chat/TimelineAssistantRows.tsx
 @@ -1 +1,2 @@
@@ -585,7 +748,7 @@ index 87205d86..613ba447 100644
 +        <EditSummary id={row.message.id} />
          {row.showAssistantMeta ? (
 diff --git a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
-index 130b149b..140154d6 100644
+index 130b149..140154d 100644
 --- a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
 +++ b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
 @@ -1 +1,2 @@
@@ -601,7 +764,7 @@ index 130b149b..140154d6 100644
 +  if (item?.type === "file_change" && item.status === "completed") return <EditWork {...props} />;
    const childThreadId =
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index f7f47ccb..54910bc1 100644
+index f7f47cc..54910bc 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 @@ -1 +1,2 @@
