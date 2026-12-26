@@ -472,12 +472,10 @@ index 00000000..2298bee3
 +  );
 +}
 diff --git a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-index 47b39895..03fbcb31 100644
+index b8e871d0..1aa581c0 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-@@ -3278,3 +3278,34 @@ it("fills a secret request field that holds only whitespace from a composer past
-   expect(filled).toBe(true);
-   expect(input.value).toBe("sk-test-dummy-value");
+@@ -3282 +3282,32 @@ it("fills a secret request field that holds only whitespace from a composer past
  });
 +
 +it("opens an edit card from a saved checkpoint without any tool rows", async () => {
@@ -514,41 +512,23 @@ diff --git a/apps/web/src/components/chat/MessagesTimeline.logic.ts b/apps/web/s
 index 78c17ed7..134d8a9f 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.logic.ts
 +++ b/apps/web/src/components/chat/MessagesTimeline.logic.ts
-@@ -1981,6 +1981,7 @@ export function deriveMessagesTimelineRows(
-     availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
-     worktreeSetup?: WorktreeSetupSnapshot | null;
+@@ -1983,2 +1983,3 @@ export function deriveMessagesTimelineRows(
      toolCallVisibility?: ToolCallVisibility;
 +    separateCommands?: boolean;
      revealedMessageId?: MessageId | null;
-   },
-   resolve: MessageResolver = mSource,
-@@ -2213,6 +2214,7 @@ export function deriveMessagesTimelineRows(
-       if (
-         entry.kind !== "work" ||
+@@ -2215,2 +2216,3 @@ export function deriveMessagesTimelineRows(
          isHiddenDeferredTurnAnchor(entry.entry) ||
 +        (input.separateCommands && separateActivity(entry.entry)) ||
          entry.entry.tone === "error" ||
-         entry.entry.sourceActivityKind === "runtime.error" ||
-         entry.entry.itemType === "system_notice" ||
-@@ -2572,6 +2574,7 @@ export function deriveMessagesTimelineRows(
-         isPendingApproval(timelineEntry.entry) ||
-         (timelineEntry.entry.itemType === "error" &&
+@@ -2574,2 +2576,3 @@ export function deriveMessagesTimelineRows(
            timelineEntry.entry.toolLifecycleStatus === "failed") ||
 +        (input.separateCommands && separateActivity(timelineEntry.entry)) ||
          timelineEntry.entry.tone === "error" ||
-         timelineEntry.entry.sourceActivityKind === "runtime.error" ||
-         timelineEntry.entry.itemType === "system_notice" ||
-@@ -2601,6 +2604,7 @@ export function deriveMessagesTimelineRows(
-             nextEntry.entry.sourceActivityKind === "context-compaction" ||
-             (nextEntry.entry.itemType === "error" &&
+@@ -2603,2 +2606,3 @@ export function deriveMessagesTimelineRows(
                nextEntry.entry.toolLifecycleStatus === "failed") ||
 +            (input.separateCommands && separateActivity(nextEntry.entry)) ||
              nextEntry.entry.tone === "error" ||
-             nextEntry.entry.sourceActivityKind === "runtime.error" ||
-             nextEntry.entry.itemType === "system_notice" ||
-@@ -3561,3 +3565,11 @@ export function sameRowsInput(
-   }
-   return Object.keys(left).length === Object.keys(right).length;
+@@ -3563 +3567,9 @@ export function sameRowsInput(
  }
 +
 +function separateActivity(entry: WorkLogEntry) {
@@ -562,23 +542,15 @@ diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/co
 index 37e37421..93cafedc 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.tsx
-@@ -1,3 +1,4 @@
+@@ -1 +1,2 @@
 +import { EditProvider } from "./EditCards";
  import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
- import { readAloudController } from "../../speech/readAloud";
- import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
-@@ -274,7 +275,7 @@ export interface MessagesTimelineHistoryControls {
-   readonly onLoadGap?: (seamItemId: string) => Promise<unknown>;
- }
+@@ -276,3 +277,3 @@ export interface MessagesTimelineHistoryControls {
  
 -interface MessagesTimelineProps {
 +export interface MessagesTimelineProps {
    pendingApprovals?: ReadonlyArray<PendingApproval>;
-   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
-   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
-@@ -413,13 +414,15 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
-   const find = useContext(ThreadFindTimelineContext);
-   const findOpen = find?.findOpen ?? props.findOpen;
+@@ -415,9 +416,11 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
    return (
 -    <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
 -      <ConversationTimeline
@@ -597,71 +569,45 @@ index 37e37421..93cafedc 100644
 +      </McpServerIconsProvider>
 +    </EditProvider>
    );
- }
- 
-@@ -774,6 +777,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
-       : null;
-   const cutOffRun = runsProp.find((run) => run.id === cutOffRunId && run.completedAt !== null);
+@@ -776,2 +779,3 @@ const ConversationTimeline = memo(function ConversationTimeline({
    const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
 +    separateCommands: toolCallVisibility === "showAll",
      timelineEntries,
-     pendingApprovalRequestIds,
-     latestRun,
 diff --git a/apps/web/src/components/chat/TimelineAssistantRows.tsx b/apps/web/src/components/chat/TimelineAssistantRows.tsx
 index 87205d86..613ba447 100644
 --- a/apps/web/src/components/chat/TimelineAssistantRows.tsx
 +++ b/apps/web/src/components/chat/TimelineAssistantRows.tsx
-@@ -1,3 +1,4 @@
+@@ -1 +1,2 @@
 +import { EditSummary } from "./EditCards";
  import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
- import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
- import {
-@@ -124,6 +125,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
-             <AssistantStatusBadge status="interrupted" />
-           </div>
+@@ -126,2 +127,3 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
          ) : null}
 +        <EditSummary id={row.message.id} />
          {row.showAssistantMeta ? (
-           <AssistantMessageMeta
-             className="mt-1.5"
 diff --git a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
 index 130b149b..140154d6 100644
 --- a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
 +++ b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
-@@ -1,3 +1,4 @@
+@@ -1 +1,2 @@
 +import { EditWork } from "./EditCards";
  import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
- import { workEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
- import { WorkLogDetails, WorkLogRow } from "./WorkLog";
-@@ -331,7 +332,7 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
-   );
- }
+@@ -333,3 +334,3 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
  
 -type WorkEntryRowProps = {
 +export type WorkEntryRowProps = {
    workEntry: TimelineWorkEntry;
-   workspaceRoot: string | undefined;
-   displayLabel?: string | undefined;
-@@ -353,6 +354,7 @@ function rowRelatedThreads(
- 
- export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
+@@ -355,2 +356,3 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
    const item = props.workEntry.projectedItem?.item;
 +  if (item?.type === "file_change" && item.status === "completed") return <EditWork {...props} />;
    const childThreadId =
-     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
-   if (item?.type !== "notification" || childThreadId === undefined) {
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 index f7f47ccb..54910bc1 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-@@ -1,3 +1,4 @@
+@@ -1 +1,2 @@
 +import { useThreadCheckpointSummaries } from "~/state/entities";
  import { formatModelSlugName } from "@t3tools/shared/model";
- import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
- import { useAtomMount, useAtomValue } from "@effect/atom-react";
-@@ -1399,45 +1400,48 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
-       )}
-     />
+@@ -1401,41 +1402,44 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    ) : (
 -    <span
 -      ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
@@ -745,11 +691,7 @@ index f7f47ccb..54910bc1 100644
 +      <ThreadChanges threadRef={threadRef} />
 +    </>
    );
- 
-   const prBadgeShape = useSharedThreadPullRequestBadge(
-@@ -2606,3 +2610,26 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
-     </li>
-   );
+@@ -2608 +2612,24 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
  });
 +
 +function ThreadChanges({ threadRef }: { threadRef: ReturnType<typeof scopeThreadRef> }) {
