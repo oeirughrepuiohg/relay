@@ -1,64 +1,36 @@
-import { app, Menu, nativeImage, Tray } from "electron";
-import { machineSnapshot } from "../ipc/methods/machineFeed.ts";
+import { machineSnapshot, type Machine } from "../ipc/methods/machineFeed.ts";
 
-let tray: Tray | undefined;
+export type MachineSnapshot = ReadonlyArray<Machine> | "offline" | null;
 
-export function hasMachineTray() {
-  return tray !== undefined;
+export interface MachineAlert {
+  readonly name: string;
+  readonly message: string;
+  readonly level: string;
 }
 
-export function startMachineTray(iconPath: string, show: () => void) {
-  let stopped = false;
-  async function refresh() {
-    const fleet = await machineSnapshot();
-    if (stopped) return;
-    if (fleet === null) {
-      tray?.destroy();
-      tray = undefined;
-      return;
-    }
-    if (!tray) {
-      const icon = nativeImage.createFromPath(iconPath);
-      if (icon.isEmpty()) return;
-      const size = process.platform === "darwin" ? 18 : 24;
-      tray = new Tray(icon.resize({ width: size, height: size, quality: "best" }));
-      if (process.platform !== "darwin") tray.on("click", show);
-    }
-    const machines = fleet === "offline" ? [] : fleet;
-    const alerts = machines
-      .flatMap((m) => m.alerts.map((a) => ({ name: m.name, ...a })))
-      .sort((a, b) => Number(b.level === "critical") - Number(a.level === "critical"));
-    const summary =
-      fleet === "offline"
-        ? "Machines unavailable"
-        : machines.filter((m) => m.online).length +
-          "/" +
-          machines.length +
-          " online · " +
-          alerts.length +
-          (alerts.length === 1 ? " alert" : " alerts");
-    tray.setToolTip("Relay — " + summary);
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: "Open Relay", click: show },
-        { type: "separator" },
-        { label: summary, enabled: false },
-        ...alerts.map((a) => ({
-          label: (a.name + " — " + a.message).replaceAll("&", "&&"),
-          enabled: false,
-        })),
-        { type: "separator" },
-        { label: "Quit Relay", click: () => app.quit() },
-      ]),
-    );
-  }
-  const tick = () => void refresh().catch((error) => console.warn("Relay tray unavailable", error));
-  tick();
-  const timer = setInterval(tick, 60000);
-  return () => {
-    stopped = true;
-    clearInterval(timer);
-    tray?.destroy();
-    tray = undefined;
-  };
+export interface MachineHealth {
+  readonly summary: string;
+  readonly alerts: ReadonlyArray<MachineAlert>;
+}
+
+/** Reads the shared Machines feed for the status menu. */
+export const readMachineSnapshot = (): Promise<MachineSnapshot> => machineSnapshot();
+
+/**
+ * Formats a Machine snapshot for the single desktop tray menu. A missing configuration (`null`)
+ * hides the Machines section; an unreachable service still shows that Machines are unavailable.
+ */
+export function summarizeMachineHealth(snapshot: MachineSnapshot): MachineHealth | null {
+  if (snapshot === null) return null;
+  const machines = snapshot === "offline" ? [] : snapshot;
+  const alerts = machines
+    .flatMap((machine) => machine.alerts.map((alert) => ({ name: machine.name, ...alert })))
+    .sort((a, b) => Number(b.level === "critical") - Number(a.level === "critical"));
+  const summary =
+    snapshot === "offline"
+      ? "Machines unavailable"
+      : `${machines.filter((machine) => machine.online).length}/${machines.length} online · ${alerts.length} ${
+          alerts.length === 1 ? "alert" : "alerts"
+        }`;
+  return { summary, alerts };
 }

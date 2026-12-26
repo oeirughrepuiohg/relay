@@ -38,6 +38,7 @@ jobs:
           cp overlay/machines/MachineConnections.tsx apps/web/src/components/settings/
           cp overlay/machines/{RelayMachines.tsx,machineAssociations.ts} apps/web/src/components/sidebar/
           cp overlay/relayMac.ts apps/desktop/src/updates/
+          git apply overlay/settings.patch
           python3 overlay/brand.py
           echo "APP_VERSION=$(cat overlay/version)" >> "$GITHUB_ENV"
       - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb

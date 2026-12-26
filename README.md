@@ -8,7 +8,7 @@
 
 Unofficial desktop fork of [T3 Code](https://github.com/pingdotgg/t3code). Independent of T3 Tools, Inc. and neither endorsed nor maintained by them.
 
-Relay adds expandable edit cards, checkpoint previews, activity details and sidebar change counts. The source is distributed as a patch against the exact upstream Git commit in `upstream`. The desktop workflow checks out that source, applies `relay.patch`, runs `brand.py` and builds Electron packages from source. See the workflow for build commands and tool versions.
+Relay adds expandable edit cards, checkpoint previews, activity details and sidebar change counts. The source is distributed as a patch against the exact upstream Git commit in `upstream`. The desktop workflow checks out that source, applies the Relay patches and support files, runs `brand.py` and builds Electron packages from source. See the workflow for build commands and tool versions.
 
 ## Downloads
 
@@ -16,12 +16,16 @@ Relay can be built from source for the same desktop platforms as [T3 Code](https
 
 Quit other desktop instances before starting Relay. They may share settings and URL handlers.
 
-- **AppImage** — Keep the file writable and select the nightly update channel.
-- **macOS** — The current build is ad-hoc signed and hasn’t been notarized by Apple. Install updates manually.
+- **AppImage** — Keep the file writable for nightly updates.
+- **macOS** — The current build is ad-hoc signed and hasn’t been notarized by Apple. Use the optional Relay installer for in-app updates or install updates manually.
 
 Mac builds after nightly 6833 use the same macOS Keychain storage name as T3 Code to read the shared connection catalog. macOS may ask you to allow Relay to access **t3code Safe Storage**. If you decline, your saved environments may appear missing. Quit Relay before adding connections if you want to keep the existing catalog.
 
 The source is MIT licensed. See LICENSE for upstream attribution.
+
+## Privacy
+
+Relay disables automatic telemetry, usage analytics, crash reporting, connection tracing, and agent feedback to T3's servers, even when sharing configuration storage with an existing T3 Code installation. Saved upstream preferences on disk are left unchanged. Local diagnostics and optional user-configured OpenTelemetry export remain available, and reports leave your machine only when you explicitly export a file or open an issue yourself.
 
 ## Machines
 
@@ -31,7 +35,7 @@ Relay Machines runs on an always-on tailnet host. It collects health reports and
 {"url":"http://monitor:8765/machines"}
 ```
 
-The Relay status icon shows machine counts and alerts. Closing the last window leaves Relay in the status area. Use **Open Relay** to return or **Quit Relay** to stop the desktop client. The menu refreshes every minute. The report age shows when the machine last checked in. Active thread counts come from connected environments with matching hostnames. The service must be reachable without interactive sign-in.
+The Relay status icon shows machine counts and alerts. The desktop preference for staying in the status area is independent of the monitoring service. Use **Open Relay** to return or **Quit Relay** to stop the desktop client. The menu refreshes every minute. The report age shows when the machine last checked in. Active thread counts come from connected environments with matching hostnames. The service must be reachable without interactive sign-in.
 
 Open **Settings → Machines** or choose **Manage machines** from the sidebar. The list matches reports to known SSH routes, saved server addresses and hostnames. The map and connection list below it retain the existing pairing and routing controls.
 
@@ -39,7 +43,7 @@ Relay remembers unique matches on this desktop by machine ID and environment ID.
 
 - **Connect all** opens a review of online machines without a matching saved connection. Check the accounts and deselect any machines you only want to monitor. Confirming can install or start a remote server using your local SSH credentials.
 - **Automatically connect** turns a saved connection on or off for this desktop. New installations need their own authorized connections.
-- **Link agents** opens the access picker for a source machine. Select destinations, choose permissions and optionally link back where supported. Review or revoke links in Sharing & access.
+- **Link agents** opens the access picker for a source machine. Select destinations, choose permissions and optionally link back where supported. Review or revoke links in Machines.
 
 **Investigate** starts a new supervised thread with the selected alert and relevant machine readings. It uses the default scratch workspace and model selection, asks for read-only diagnosis and requests approval-required mode. Opening Machines alone never starts a thread. Existing sidebar resource warnings also offer Investigate without requiring a monitoring service.
 

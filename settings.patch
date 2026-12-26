@@ -1,0 +1,3358 @@
+diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopApp.ts
+index 9e54447..7a5699a 100644
+--- a/apps/desktop/src/app/DesktopApp.ts
++++ b/apps/desktop/src/app/DesktopApp.ts
+@@ -17,4 +17,2 @@ import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
+ import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
+-import { existsSync } from "node:fs";
+-import { startMachineTray } from "./machineTray.ts";
+ import * as DesktopAppActivation from "./DesktopAppActivation.ts";
+@@ -483,8 +481,2 @@ const startup = Effect.gen(function* () {
+   yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
+-  const icon = environment.resolveResourcePathCandidates("icon.png").find(path => existsSync(path));
+-  if (icon) {
+-    const main = yield* DesktopWindow.DesktopWindow;
+-    const stopTray = startMachineTray(icon, () => Effect.runFork(main.activate));
+-    yield* Effect.addFinalizer(() => Effect.sync(stopTray));
+-  }
+   yield* bootstrap(backendStarted).pipe(
+diff --git a/apps/desktop/src/app/DesktopLifecycle.ts b/apps/desktop/src/app/DesktopLifecycle.ts
+index e4971d3..149f824 100644
+--- a/apps/desktop/src/app/DesktopLifecycle.ts
++++ b/apps/desktop/src/app/DesktopLifecycle.ts
+@@ -21,4 +21,4 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
+ import * as ElectronTheme from "../electron/ElectronTheme.ts";
+-import { hasMachineTray } from "./machineTray.ts";
+ import * as ElectronWindow from "../electron/ElectronWindow.ts";
++import { linuxTrayHostAvailable } from "../window/LinuxTrayHost.ts";
+ import * as DesktopState from "./DesktopState.ts";
+@@ -326,3 +326,10 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
+           const state = yield* DesktopState.DesktopState;
+-          if (environment.platform !== "darwin" && !hasMachineTray() && !(yield* Ref.get(state.quitting))) {
++          if (environment.platform === "darwin" || (yield* Ref.get(state.quitting))) return;
++          // The Machines status icon does not keep the app alive by itself. Only the user's
++          // keepRunningInTray preference (with a tray that can actually show) backgrounds the app.
++          const closeToTray = yield* Ref.get(state.closeToTray);
++          if (
++            !closeToTray ||
++            (environment.platform === "linux" && !(yield* linuxTrayHostAvailable))
++          ) {
+             yield* app.quit;
+diff --git a/apps/desktop/src/backend/DesktopBackendConfiguration.ts b/apps/desktop/src/backend/DesktopBackendConfiguration.ts
+index cb2e6c2..5a00542 100644
+--- a/apps/desktop/src/backend/DesktopBackendConfiguration.ts
++++ b/apps/desktop/src/backend/DesktopBackendConfiguration.ts
+@@ -10,2 +10,7 @@ import {
+ import * as HostProcess from "@t3tools/shared/HostProcess";
++import {
++  isRelayAppName,
++  isRelayRuntimeEnvironment,
++  RELAY_RUNTIME_ENV,
++} from "@t3tools/shared/otelEnvironment";
+ import * as Clock from "effect/Clock";
+@@ -549,2 +554,4 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
+     const hostEnv = yield* HostProcess.Environment;
++    const relay =
++      isRelayAppName(environment.branding.baseName) || isRelayRuntimeEnvironment(hostEnv);
+ 
+@@ -591,2 +598,3 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
+         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
++        ...(relay ? { [RELAY_RUNTIME_ENV]: "1" } : {}),
+       },
+@@ -626,2 +634,4 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
+   const env = yield* HostProcess.Environment;
++  const relay =
++    isRelayAppName(environment.branding.baseName) || isRelayRuntimeEnvironment(env);
+ 
+@@ -705,4 +715,10 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
+   const distroArgs = distroForConfig ? ["-d", distroForConfig] : [];
+-  const forwardedEnv: Record<string, string> = { [DESKTOP_HOST_SCOPE_ENV]: input.hostScope };
+-  const forwardedEnvNames: string[] = [DESKTOP_HOST_SCOPE_ENV];
++  const forwardedEnv: Record<string, string> = {
++    [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
++    ...(relay ? { [RELAY_RUNTIME_ENV]: "1" } : {}),
++  };
++  const forwardedEnvNames: string[] = [
++    DESKTOP_HOST_SCOPE_ENV,
++    ...(relay ? [RELAY_RUNTIME_ENV] : []),
++  ];
+   for (const name of WSL_FORWARDED_ENV_NAMES) {
+diff --git a/apps/desktop/src/ipc/methods/window.ts b/apps/desktop/src/ipc/methods/window.ts
+index fcd1744..9ed40eb 100644
+--- a/apps/desktop/src/ipc/methods/window.ts
++++ b/apps/desktop/src/ipc/methods/window.ts
+@@ -19,3 +19,7 @@ import { resolveEditorCommand } from "@t3tools/shared/editor";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+-import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
++import {
++  isRelayAppName,
++  isRelayRuntimeEnvironment,
++  isRelayTracingEnabled,
++} from "@t3tools/shared/otelEnvironment";
+ import * as FileSystem from "effect/FileSystem";
+@@ -141,2 +145,11 @@ export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.instal
+     const env = yield* HostProcess.Environment;
++    const desktopEnvironment = yield* Effect.serviceOption(
++      DesktopEnvironment.DesktopEnvironment,
++    );
++    const relay =
++      isRelayRuntimeEnvironment(env) ||
++      Option.match(desktopEnvironment, {
++        onNone: () => false,
++        onSome: (environment) => isRelayAppName(environment.branding.baseName),
++      });
+     const policyAllows = yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
+@@ -153,3 +166,7 @@ export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.instal
+             Effect.map((known) =>
+-              !policyAllows || !isRelayTracingEnabled(env) ? false : known ? true : null,
++              relay || !policyAllows || !isRelayTracingEnabled(env)
++                ? false
++                : known
++                  ? true
++                  : null,
+             ),
+diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
+index 4bf74e7..ffcb65a 100644
+--- a/apps/desktop/src/updates/DesktopUpdates.ts
++++ b/apps/desktop/src/updates/DesktopUpdates.ts
+@@ -1,2 +1,3 @@
+ import { usesRelayInstaller, relayStatus, requestRelayUpdate } from "./relayMac.ts";
++import { isRelayDesktop, resolveDesktopUpdateChannel } from "./updateChannels.ts";
+ import {
+@@ -456,2 +457,23 @@ export const make = Effect.gen(function* () {
+   const releaseFloorRef = yield* Ref.make(Option.none<string>());
++
++  const appUpdateYmlConfig = yield* fileSystem
++    .readFileString(environment.appUpdateYmlPath, "utf-8")
++    .pipe(
++      Effect.option,
++      Effect.flatMap(
++        Option.match({
++          onNone: () => Effect.succeed(Option.none<AppUpdateYmlConfig>()),
++          onSome: parseAppUpdateYml,
++        }),
++      ),
++    );
++
++  const relayInstallerAvailable = usesRelayInstaller();
++  const relayDesktop = isRelayDesktop({
++    brandingBaseName: environment.branding?.baseName,
++    updateFeed: Option.getOrUndefined(appUpdateYmlConfig),
++    usesRelayInstaller: relayInstallerAvailable,
++  });
++  const buildChannel = relayDesktop ? "nightly" : desktopUpdateChannelOf(environment.appVersion);
++
+   const updateStateRef = yield* Ref.make<DesktopUpdateState>(
+@@ -460,3 +482,3 @@ export const make = Effect.gen(function* () {
+       environment.runtimeInfo,
+-      environment.defaultDesktopSettings.updateChannel,
++      resolveDesktopUpdateChannel(relayDesktop, environment.defaultDesktopSettings.updateChannel),
+     ),
+@@ -489,14 +511,2 @@ export const make = Effect.gen(function* () {
+ 
+-  const appUpdateYmlConfig = yield* fileSystem
+-    .readFileString(environment.appUpdateYmlPath, "utf-8")
+-    .pipe(
+-      Effect.option,
+-      Effect.flatMap(
+-        Option.match({
+-          onNone: () => Effect.succeed(Option.none<AppUpdateYmlConfig>()),
+-          onSome: parseAppUpdateYml,
+-        }),
+-      ),
+-    );
+-
+   // electron-updater uses this marker to install .deb updates with dpkg.
+@@ -512,3 +522,3 @@ export const make = Effect.gen(function* () {
+ 
+-  const relayInstaller = usesRelayInstaller() && policy.feedUrl === undefined;
++  const relayInstaller = relayInstallerAvailable && policy.feedUrl === undefined;
+   const officialFeed = Option.exists(
+@@ -556,3 +566,5 @@ export const make = Effect.gen(function* () {
+       ? Option.some(
+-          `${policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
++          relayDesktop
++            ? (policy.message ?? "Nightly updates are turned off on this machine.")
++            : `${policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
+         )
+@@ -567,5 +579,3 @@ export const make = Effect.gen(function* () {
+         if (manualInstall) return compareSemverVersions(version, environment.appVersion) > 0;
+-        return (
+-          Option.isSome(floor) || desktopUpdateChannelOf(environment.appVersion) === state.channel
+-        );
++        return Option.isSome(floor) || buildChannel === state.channel;
+       }),
+@@ -577,3 +587,2 @@ export const make = Effect.gen(function* () {
+     Effect.map(Ref.get(releaseFloorRef), (floor) => {
+-      const buildChannel = desktopUpdateChannelOf(environment.appVersion);
+       if (manualInstall || Option.isSome(floor) || buildChannel === state.channel) {
+@@ -701,4 +710,3 @@ export const make = Effect.gen(function* () {
+       const switchPending =
+-        state.channel !== desktopUpdateChannelOf(environment.appVersion) &&
+-        Option.isSome(yield* Ref.get(releaseFloorRef));
++        state.channel !== buildChannel && Option.isSome(yield* Ref.get(releaseFloorRef));
+       return yield* runUpdaterCheck(allowDowngrade || switchPending).pipe(
+@@ -826,5 +834,3 @@ export const make = Effect.gen(function* () {
+         yield* logUpdaterInfo("checking for updates", { reason: "download" });
+-        const checked = yield* runUpdaterCheck(
+-          offered.channel !== desktopUpdateChannelOf(environment.appVersion),
+-        ).pipe(
++        const checked = yield* runUpdaterCheck(offered.channel !== buildChannel).pipe(
+           Effect.as(true),
+@@ -1657,2 +1663,5 @@ export const make = Effect.gen(function* () {
+       const settings = yield* desktopSettings.get;
++      // Relay builds always use nightly, but the shared desktop settings file keeps whatever
++      // channel another installed desktop app saved there.
++      const channel = resolveDesktopUpdateChannel(relayDesktop, settings.updateChannel);
+       const disabledReason = yield* resolveDisabledReason;
+@@ -1665,4 +1674,4 @@ export const make = Effect.gen(function* () {
+         yield* baseUpdateState(
+-          settings.updateChannel,
+-          Option.orElse(disabledReason, () => channelBlockedReason(settings.updateChannel)),
++          channel,
++          Option.orElse(disabledReason, () => channelBlockedReason(channel)),
+         ),
+@@ -1686,3 +1695,3 @@ export const make = Effect.gen(function* () {
+       yield* electronUpdater.setAutoInstallOnAppQuit(false);
+-      yield* applyAutoUpdaterChannel(settings.updateChannel);
++      yield* applyAutoUpdaterChannel(channel);
+       yield* electronUpdater.setDisableDifferentialDownload(
+@@ -1740,2 +1749,8 @@ export const make = Effect.gen(function* () {
+       yield* Effect.annotateCurrentSpan({ channel: nextChannel });
++      if (relayDesktop && nextChannel !== "nightly") {
++        return yield* new DesktopUpdateChannelManagedError({
++          channel: nextChannel,
++          policyMessage: "Relay desktop only supports nightly updates.",
++        });
++      }
+       if (Option.isSome(channelBlockedReason(nextChannel))) {
+@@ -1762,2 +1777,3 @@ export const make = Effect.gen(function* () {
+       return yield* Effect.gen(function* () {
++        const targetChannel = resolveDesktopUpdateChannel(relayDesktop, nextChannel);
+         const previousFloor = yield* Ref.getAndSet(
+@@ -1771,4 +1787,4 @@ export const make = Effect.gen(function* () {
+         if (
+-          nextChannel === state.channel &&
+-          nextChannel === desktopUpdateChannelOf(environment.appVersion) &&
++          targetChannel === state.channel &&
++          targetChannel === buildChannel &&
+           (retained === null || (yield* offerable(retained, state)))
+@@ -1778,11 +1794,15 @@ export const make = Effect.gen(function* () {
+ 
+-        yield* desktopSettings.setUpdateChannel(nextChannel).pipe(
+-          Effect.onError(() => Ref.set(releaseFloorRef, previousFloor)),
+-          Effect.mapError(
+-            (cause) => new DesktopUpdateChannelPersistenceError({ channel: nextChannel, cause }),
+-          ),
+-        );
++        // Relay uses nightly in memory only. Its shared desktop settings file belongs to T3 Code too.
++        if (!relayDesktop) {
++          yield* desktopSettings.setUpdateChannel(targetChannel).pipe(
++            Effect.onError(() => Ref.set(releaseFloorRef, previousFloor)),
++            Effect.mapError(
++              (cause) =>
++                new DesktopUpdateChannelPersistenceError({ channel: targetChannel, cause }),
++            ),
++          );
++        }
+ 
+         const disabledReason = yield* resolveDisabledReason;
+-        yield* setState(yield* baseUpdateState(nextChannel, disabledReason));
++        yield* setState(yield* baseUpdateState(targetChannel, disabledReason));
+ 
+@@ -1792,9 +1812,5 @@ export const make = Effect.gen(function* () {
+ 
+-        yield* applyAutoUpdaterChannel(nextChannel);
++        yield* applyAutoUpdaterChannel(targetChannel);
+         // Only leaving the running build's track can need an older release.
+-        yield* checkForUpdates(
+-          "channel-change",
+-          "held",
+-          nextChannel !== desktopUpdateChannelOf(environment.appVersion),
+-        );
++        yield* checkForUpdates("channel-change", "held", targetChannel !== buildChannel);
+         return yield* Ref.get(updateStateRef);
+diff --git a/apps/desktop/src/updates/updateChannels.ts b/apps/desktop/src/updates/updateChannels.ts
+index b07735c..79886aa 100644
+--- a/apps/desktop/src/updates/updateChannels.ts
++++ b/apps/desktop/src/updates/updateChannels.ts
+@@ -1 +1,3 @@
++import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
++
+ // Preview builds share nightly branding but ship without an update feed.
+@@ -3,2 +5,8 @@ const PRERELEASE_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
+ 
++const RELAY_APP_NAME = "Relay";
++const RELAY_UPDATE_FEED_OWNER = "oeirughrepuiohg";
++const RELAY_UPDATE_FEED_REPO = "relay";
++
++export const RELAY_DESKTOP_UPDATE_CHANNEL = "nightly" as const satisfies DesktopUpdateChannel;
++
+ export function isNightlyDesktopVersion(version: string): boolean {
+@@ -6 +14,27 @@ export function isNightlyDesktopVersion(version: string): boolean {
+ }
++
++/**
++ * Relay desktop builds only ship nightly releases and must not inherit another desktop app's
++ * saved Stable preference. The branded app name, the Relay GitHub feed baked into packaged builds
++ * and the macOS Relay installer all identify a Relay desktop.
++ */
++export function isRelayDesktop(input: {
++  readonly brandingBaseName?: string | undefined;
++  readonly updateFeed?: Readonly<Record<string, string>> | undefined;
++  readonly usesRelayInstaller?: boolean | undefined;
++}): boolean {
++  const feed = input.updateFeed;
++  return (
++    input.usesRelayInstaller === true ||
++    input.brandingBaseName?.trim().toLowerCase() === RELAY_APP_NAME.toLowerCase() ||
++    (feed?.owner?.trim().toLowerCase() === RELAY_UPDATE_FEED_OWNER &&
++      feed?.repo?.trim().toLowerCase() === RELAY_UPDATE_FEED_REPO)
++  );
++}
++
++export function resolveDesktopUpdateChannel(
++  relayDesktop: boolean,
++  requestedChannel: DesktopUpdateChannel,
++): DesktopUpdateChannel {
++  return relayDesktop ? RELAY_DESKTOP_UPDATE_CHANNEL : requestedChannel;
++}
+diff --git a/apps/desktop/src/window/DesktopTray.ts b/apps/desktop/src/window/DesktopTray.ts
+index c53d4ab..9fd989c 100644
+--- a/apps/desktop/src/window/DesktopTray.ts
++++ b/apps/desktop/src/window/DesktopTray.ts
+@@ -14,2 +14,7 @@ import { makeComponentLogger } from "../app/DesktopObservability.ts";
+ import * as DesktopState from "../app/DesktopState.ts";
++import {
++  readMachineSnapshot,
++  summarizeMachineHealth,
++  type MachineSnapshot,
++} from "../app/machineTray.ts";
+ import * as ElectronApp from "../electron/ElectronApp.ts";
+@@ -29,2 +34,3 @@ export class DesktopTray extends Context.Service<
+ const { logWarning } = makeComponentLogger("desktop-tray");
++const MACHINE_REFRESH_INTERVAL_MS = 60_000;
+ 
+@@ -42,3 +48,10 @@ export const make = Effect.gen(function* () {
+   const configureMutex = yield* Semaphore.make(1);
++  const isMac = environment.platform === "darwin";
++  const appName = environment.displayName || environment.branding?.baseName || "T3 Code";
++
+   let tray: Electron.Tray | null = null;
++  let keepRunningInTray = false;
++  let machineSnapshot: MachineSnapshot = null;
++  let machineRefreshTimer: ReturnType<typeof setInterval> | undefined;
++  let disposed = false;
+ 
+@@ -53,39 +66,35 @@ export const make = Effect.gen(function* () {
+   const applyContextMenu = (target: Electron.Tray) => {
+-    target.setContextMenu(
+-      Electron.Menu.buildFromTemplate([
+-        { label: m(msg`Open ${{ appName: environment.displayName }}`), click: activate },
+-        { type: "separator" },
+-        {
+-          label: m(msg`Quit ${{ appName: environment.displayName }}`),
+-          click: () => {
+-            void runPromise(electronApp.quit);
+-          },
++    const health = summarizeMachineHealth(machineSnapshot);
++    const label = health === null ? appName : "Relay";
++    const template: Electron.MenuItemConstructorOptions[] = [
++      { label: m(msg`Open ${{ appName: label }}`), click: activate },
++    ];
++    if (health !== null) {
++      template.push(
++        { type: "separator" as const },
++        { label: health.summary, enabled: false },
++        ...health.alerts.map((alert) => ({
++          label: `${alert.name} — ${alert.message}`.replaceAll("&", "&&"),
++          enabled: false,
++        })),
++      );
++    }
++    template.push(
++      { type: "separator" as const },
++      {
++        label: m(msg`Quit ${{ appName: label }}`),
++        click: () => {
++          void runPromise(electronApp.quit);
+         },
+-      ]),
++      },
+     );
++    target.setContextMenu(Electron.Menu.buildFromTemplate(template));
+   };
+ 
+-  const unsubscribeLocaleChange = onLocaleChange(() => {
+-    if (tray === null) return;
+-    try {
+-      applyContextMenu(tray);
+-    } catch (error) {
+-      void runPromise(logWarning("failed to refresh the tray menu for locale change", { error }));
+-    }
+-  });
+-
+-  const destroyTray = Effect.sync(() => {
+-    const previous = tray;
+-    tray = null;
+-    previous?.destroy();
+-  });
+-
+-  yield* Effect.addFinalizer(() =>
+-    Effect.sync(() => {
+-      unsubscribeLocaleChange();
+-    }).pipe(Effect.andThen(Ref.set(state.closeToTray, false)), Effect.andThen(destroyTray)),
+-  );
++  const updateTooltip = (target: Electron.Tray) => {
++    const health = summarizeMachineHealth(machineSnapshot);
++    target.setToolTip(health === null ? appName : `Relay — ${health.summary}`);
++  };
+ 
+-  const applyEnabled = Effect.gen(function* () {
+-    if (tray !== null || environment.platform === "darwin") return;
++  const createTray = Effect.gen(function* () {
+     const iconPaths = yield* assets.iconPaths;
+@@ -93,3 +102,3 @@ export const make = Effect.gen(function* () {
+     // feature off so window close keeps its normal quit behavior.
+-    const created = yield* Effect.sync(() => {
++    return yield* Effect.sync(() => {
+       if (environment.platform === "win32") {
+@@ -100,19 +109,52 @@ export const make = Effect.gen(function* () {
+       if (pngPath === null) return null;
+-      const image = Electron.nativeImage.createFromPath(pngPath).resize({ width: 32, height: 32 });
++      const size = environment.platform === "darwin" ? 18 : 24;
++      const image = Electron.nativeImage
++        .createFromPath(pngPath)
++        .resize({ width: size, height: size, quality: "best" });
+       return image.isEmpty() ? null : new Electron.Tray(image);
+     });
+-    if (created === null) {
+-      yield* logWarning("no tray icon image is available; close to tray stays off");
++  });
++
++  const destroyTray = Effect.gen(function* () {
++    const previous = tray;
++    tray = null;
++    yield* Ref.set(state.closeToTray, false);
++    if (previous !== null) {
++      yield* Effect.sync(() => previous.destroy());
++    }
++  });
++
++  const reconcile = Effect.gen(function* () {
++    const health = summarizeMachineHealth(machineSnapshot);
++    const wantsTray = health !== null || (keepRunningInTray && !isMac);
++    if (!wantsTray) {
++      yield* destroyTray;
+       return;
+     }
+-    tray = created;
+-    tray.setToolTip(environment.displayName);
+-    applyContextMenu(tray);
+-    tray.on("click", activate);
+-    yield* Ref.set(state.closeToTray, true);
++
++    if (tray === null) {
++      const created = yield* createTray;
++      if (created === null) {
++        yield* Ref.set(state.closeToTray, false);
++        yield* logWarning("no tray icon image is available; close to tray stays off");
++        return;
++      }
++      tray = created;
++      created.setToolTip(appName);
++      if (!isMac) created.on("click", activate);
++    }
++
++    const target = tray;
++    if (target === null) return;
++    updateTooltip(target);
++    applyContextMenu(target);
++    yield* Ref.set(state.closeToTray, keepRunningInTray && !isMac);
+   }).pipe(
+     Effect.catchCause((cause) =>
+-      Ref.set(state.closeToTray, false).pipe(
+-        Effect.andThen(
+-          destroyTray.pipe(
++      Effect.gen(function* () {
++        const failed = tray;
++        tray = null;
++        yield* Ref.set(state.closeToTray, false);
++        if (failed !== null) {
++          yield* Effect.sync(() => failed.destroy()).pipe(
+             Effect.catchCause((cleanupCause) =>
+@@ -120,6 +162,6 @@ export const make = Effect.gen(function* () {
+             ),
+-          ),
+-        ),
+-        Effect.andThen(logWarning("failed to configure the system tray", { cause })),
+-      ),
++          );
++        }
++        yield* logWarning("failed to configure the system tray", { cause });
++      }),
+     ),
+@@ -127,17 +169,18 @@ export const make = Effect.gen(function* () {
+ 
+-  const applyDisabled = Effect.gen(function* () {
++  const refreshMachines = Effect.gen(function* () {
++    const snapshot = yield* Effect.promise(() => readMachineSnapshot()).pipe(
++      Effect.catchCause(() => Effect.succeed<MachineSnapshot>("offline")),
++    );
++    if (disposed) return;
++    machineSnapshot = snapshot;
++    yield* configureMutex.withPermits(1)(reconcile);
++  });
++
++  const unsubscribeLocaleChange = onLocaleChange(() => {
+     if (tray === null) return;
+-    yield* Ref.set(state.closeToTray, false);
+-    yield* destroyTray;
+-    const mainWindow = yield* electronWindow.currentMainOrFirst;
+-    if (
+-      Option.isSome(mainWindow) &&
+-      !mainWindow.value.isDestroyed() &&
+-      !mainWindow.value.isVisible()
+-    ) {
+-      yield* desktopWindow.activate.pipe(
+-        Effect.catchCause((cause) =>
+-          logWarning("failed to reveal the hidden desktop window", { cause }),
+-        ),
+-      );
++    try {
++      updateTooltip(tray);
++      applyContextMenu(tray);
++    } catch (error) {
++      void runPromise(logWarning("failed to refresh the tray menu for locale change", { error }));
+     }
+@@ -145,14 +188,40 @@ export const make = Effect.gen(function* () {
+ 
++  yield* Effect.addFinalizer(() =>
++    Effect.gen(function* () {
++      disposed = true;
++      if (machineRefreshTimer !== undefined) {
++        clearInterval(machineRefreshTimer);
++        machineRefreshTimer = undefined;
++      }
++      yield* Effect.sync(() => {
++        unsubscribeLocaleChange();
++      });
++      yield* destroyTray;
++    }),
++  );
++
++  const startMachineRefresh = Effect.gen(function* () {
++    yield* refreshMachines;
++    if (disposed || machineRefreshTimer !== undefined) return;
++    machineRefreshTimer = setInterval(() => {
++      void runPromise(refreshMachines);
++    }, MACHINE_REFRESH_INTERVAL_MS);
++  });
++
+   return DesktopTray.of({
+-    initialize: clientSettings.get.pipe(
+-      Effect.flatMap((stored) =>
+-        Option.isSome(stored) && stored.value.keepRunningInTray ? applyEnabled : Effect.void,
+-      ),
+-      // Covers the read too, so a toggle made meanwhile is applied after it, not overwritten.
+-      configureMutex.withPermits(1),
+-      Effect.catch((error) =>
+-        logWarning("could not read client settings for the tray toggle", {
+-          message: error.message,
+-        }),
+-      ),
++    initialize: configureMutex.withPermits(1)(
++      Effect.gen(function* () {
++        const keepRunning = yield* clientSettings.get.pipe(
++          Effect.map((stored) => Option.isSome(stored) && stored.value.keepRunningInTray),
++          Effect.catch((error) =>
++            logWarning("could not read client settings for the tray toggle", {
++              message: error.message,
++            }).pipe(Effect.as(false)),
++          ),
++        );
++        keepRunningInTray = keepRunning;
++        yield* reconcile;
++      }),
++    ).pipe(
++      Effect.andThen(startMachineRefresh),
+       Effect.withSpan("desktop.tray.initialize"),
+@@ -160,7 +229,25 @@ export const make = Effect.gen(function* () {
+     configure: Effect.fn("desktop.tray.configure")(function* (enabled) {
+-      yield* configureMutex
+-        .withPermits(1)(enabled ? applyEnabled : applyDisabled)
+-        .pipe(
++      yield* configureMutex.withPermits(1)(
++        Effect.gen(function* () {
++          const wasCloseToTray = keepRunningInTray && !isMac && tray !== null;
++          keepRunningInTray = enabled;
++          yield* reconcile;
++          if (wasCloseToTray && !enabled) {
++            const mainWindow = yield* electronWindow.currentMainOrFirst;
++            if (
++              Option.isSome(mainWindow) &&
++              !mainWindow.value.isDestroyed() &&
++              !mainWindow.value.isVisible()
++            ) {
++              yield* desktopWindow.activate.pipe(
++                Effect.catchCause((cause) =>
++                  logWarning("failed to reveal the hidden desktop window", { cause }),
++                ),
++              );
++            }
++          }
++        }).pipe(
+           Effect.catchCause((cause) => logWarning("failed to update the system tray", { cause })),
+-        );
++        ),
++      );
+     }),
+diff --git a/apps/server/src/cloud/publicConfig.ts b/apps/server/src/cloud/publicConfig.ts
+index 458453a..1205c8c 100644
+--- a/apps/server/src/cloud/publicConfig.ts
++++ b/apps/server/src/cloud/publicConfig.ts
+@@ -6,3 +6,6 @@ import {
+ import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
+-import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
++import {
++  isRelayRuntimeEnvironment,
++  isRelayTracingEnabled,
++} from "@t3tools/shared/otelEnvironment";
+ import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+@@ -14,2 +17,3 @@ import * as SchemaIssue from "effect/SchemaIssue";
+ 
++import { isRelayServerBuild } from "../config.ts";
+ import {
+@@ -76,3 +80,3 @@ export function resolveRelayClientTracingConfig(
+ ) {
+-  if (!isRelayTracingEnabled(env)) {
++  if (isRelayServerBuild() || isRelayRuntimeEnvironment(env) || !isRelayTracingEnabled(env)) {
+     return null;
+diff --git a/apps/server/src/cloud/relayTracing.ts b/apps/server/src/cloud/relayTracing.ts
+index aebdaaa..89110af 100644
+--- a/apps/server/src/cloud/relayTracing.ts
++++ b/apps/server/src/cloud/relayTracing.ts
+@@ -7,3 +7,6 @@ import {
+ } from "@t3tools/shared/observability";
+-import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
++import {
++  isRelayRuntimeEnvironment,
++  isRelayTracingEnabled,
++} from "@t3tools/shared/otelEnvironment";
+ import * as RelayTracing from "@t3tools/shared/relayTracing";
+@@ -13,2 +16,3 @@ import * as Stream from "effect/Stream";
+ 
++import { isRelayServerBuild } from "../config.ts";
+ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+@@ -29,2 +33,4 @@ export const allowedFor = (
+ ) =>
++  !isRelayServerBuild() &&
++  !isRelayRuntimeEnvironment(env) &&
+   policy?.limits?.telemetry !== false &&
+@@ -75,3 +81,7 @@ export const relayLayer = <E, R>(
+       return RelayTracing.layer(
+-        ManagedPolicy.deniedBy(policy, "telemetry") === undefined ? tracingConfig : null,
++        ManagedPolicy.deniedBy(policy, "telemetry") === undefined &&
++          !isRelayServerBuild() &&
++          !isRelayRuntimeEnvironment(environment)
++          ? tracingConfig
++          : null,
+         // Never the operator's own `service.instance.id`: it names their machine for their receiver.
+diff --git a/apps/server/src/config.ts b/apps/server/src/config.ts
+index 832de69..d42633f 100644
+--- a/apps/server/src/config.ts
++++ b/apps/server/src/config.ts
+@@ -29,2 +29,6 @@ export const telemetryChannel: ReleaseChannel =
+ 
++// Branded to Relay when a Relay build applies its product name to the server too.
++export const serverAppName = "T3 Code";
++export const isRelayServerBuild = () => OtelEnvironment.isRelayAppName(serverAppName);
++
+ export const DEFAULT_PORT = 3773;
+diff --git a/apps/server/src/telemetry/AnalyticsService.test.ts b/apps/server/src/telemetry/AnalyticsService.test.ts
+index 0fd0a7d..c0456ca 100644
+--- a/apps/server/src/telemetry/AnalyticsService.test.ts
++++ b/apps/server/src/telemetry/AnalyticsService.test.ts
+@@ -121,2 +121,24 @@ const TURN = {
+ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService", (it) => {
++  it.effect("Relay keeps saved telemetry preferences without posting usage", () =>
++    Effect.gen(function* () {
++      for (const telemetryTier of ["minimal", "full"] as const) {
++        const batches = yield* sentBy(
++          (analytics) =>
++            Effect.gen(function* () {
++              const status = yield* analytics.status;
++              assert.equal(status.configuredTier, telemetryTier);
++              assert.equal(status.effectiveTier, "off");
++              assert.isFalse(yield* analytics.record("provider.turn.completed", TURN));
++              yield* analytics.flush;
++            }),
++          {
++            env: { T3CODE_RELAY: "1", T3CODE_TELEMETRY_TIER: "full" },
++            settings: { telemetryTier },
++          },
++        );
++        assert.deepEqual(batches, []);
++      }
++    }),
++  );
++
+   it.effect("Minimal keeps only the listed fields and sends them in batches of one tier", () =>
+diff --git a/apps/server/src/telemetry/AnalyticsService.ts b/apps/server/src/telemetry/AnalyticsService.ts
+index f3b5650..70b5263 100644
+--- a/apps/server/src/telemetry/AnalyticsService.ts
++++ b/apps/server/src/telemetry/AnalyticsService.ts
+@@ -236,3 +236,8 @@ export const make = Effect.gen(function* () {
+   const resolveStatus = (configuredTier: TelemetryTier | undefined): ServerTelemetryStatus => {
+-    const status = resolveTelemetryStatus({ env: hostEnvironment, configuredTier, deniedByPolicy });
++    const status = resolveTelemetryStatus({
++      env: hostEnvironment,
++      configuredTier,
++      deniedByPolicy,
++      relay: ServerConfig.isRelayServerBuild(),
++    });
+     // A cached PATH does not establish consent from the current login shell.
+diff --git a/apps/web/src/branding.ts b/apps/web/src/branding.ts
+index 2857c74..95f8177 100644
+--- a/apps/web/src/branding.ts
++++ b/apps/web/src/branding.ts
+@@ -6,2 +6,3 @@ import {
+ } from "./branding.logic";
++import { RELAY_RELEASES_URL } from "./legalLinks";
+ 
+@@ -22,2 +23,3 @@ export const HOSTED_APP_CHANNEL_LABEL = resolveHostedAppChannelLabel(HOSTED_APP_
+ export const APP_BASE_NAME = injectedDesktopAppBranding?.baseName ?? "T3 Code";
++export const IS_RELAY_BUILD = APP_BASE_NAME === "Relay";
+ export const APP_STAGE_LABEL =
+@@ -32,4 +34,2 @@ export const APP_DISPLAY_NAME =
+ export const APP_VERSION = import.meta.env.APP_VERSION || "0.0.0";
+-export const DESKTOP_DOWNLOAD_URL = "https://t3.codes/download";
+-// Redirects to the App Store or Google Play to match the phone that opens it.
+-export const MOBILE_APP_URL = "https://t3.codes/mobile";
++export const DESKTOP_DOWNLOAD_URL = RELAY_RELEASES_URL;
+diff --git a/apps/web/src/cloud/publicConfig.ts b/apps/web/src/cloud/publicConfig.ts
+index f45e5ef..968ab80 100644
+--- a/apps/web/src/cloud/publicConfig.ts
++++ b/apps/web/src/cloud/publicConfig.ts
+@@ -9,2 +9,3 @@ import * as Schema from "effect/Schema";
+ 
++import { IS_RELAY_BUILD } from "../branding";
+ import { isHostedStaticApp } from "../hostedPairing";
+@@ -86,2 +87,3 @@ export const relayTracingConsent = makeConsent(
+   () =>
++    !IS_RELAY_BUILD &&
+     clientTelemetryTier !== null &&
+@@ -92,3 +94,3 @@ export const relayTracingConsent = makeConsent(
+ export function setServerRelayTelemetry(allowed: boolean | null): void {
+-  serverRelayTelemetry = allowed;
++  serverRelayTelemetry = IS_RELAY_BUILD ? false : allowed;
+   relayTracingConsent.update();
+@@ -97,3 +99,3 @@ export function setServerRelayTelemetry(allowed: boolean | null): void {
+ export function setClientTelemetryTier(tier: TelemetryTier | null): void {
+-  clientTelemetryTier = tier;
++  clientTelemetryTier = IS_RELAY_BUILD ? "off" : tier;
+   relayTracingConsent.update();
+@@ -101,3 +103,4 @@ export function setClientTelemetryTier(tier: TelemetryTier | null): void {
+ 
+-export const getClientTelemetryTier = () => clientTelemetryTier;
++export const getClientTelemetryTier = () =>
++  IS_RELAY_BUILD ? "off" : clientTelemetryTier;
+ 
+@@ -109,5 +112,7 @@ export function setClientLabsReader(read: () => ReadonlyArray<string>): void {
+ /** Names of the Labs toggles that are on in this browser, sent to hosts at Full only. */
+-export const getClientLabs = () => (clientTelemetryTier === "full" ? readClientLabs() : []);
++export const getClientLabs = () =>
++  !IS_RELAY_BUILD && clientTelemetryTier === "full" ? readClientLabs() : [];
+ 
+ export function relayTelemetryEnabled(): boolean | null {
++  if (IS_RELAY_BUILD) return false;
+   if (typeof window === "undefined") return true;
+@@ -122,3 +127,3 @@ export function resolveRelayTracingConfig() {
+   // The relay exporter is created during module initialization, so this must be synchronous.
+-  if (relayTelemetryEnabled() === false) {
++  if (IS_RELAY_BUILD || relayTelemetryEnabled() === false) {
+     return null;
+diff --git a/apps/web/src/components/InstallT3Commands.tsx b/apps/web/src/components/InstallT3Commands.tsx
+index 0206f22..de21554 100644
+--- a/apps/web/src/components/InstallT3Commands.tsx
++++ b/apps/web/src/components/InstallT3Commands.tsx
+@@ -18,5 +18,9 @@ export function InstallT3Commands({
+     <div className={cn("space-y-2", className)}>
+-      <p className="text-xs text-muted-foreground">macOS, Linux</p>
++      <p className="text-xs text-muted-foreground">
++        <T>Upstream CLI · macOS, Linux</T>
++      </p>
+       <CommandBlock command="curl -fsSL https://t3.codes/install.sh | sh" />
+-      <p className="text-xs text-muted-foreground">Windows (PowerShell)</p>
++      <p className="text-xs text-muted-foreground">
++        <T>Upstream CLI · Windows (PowerShell)</T>
++      </p>
+       <CommandBlock command="irm https://t3.codes/install.ps1 | iex" />
+@@ -28,5 +32,5 @@ export function InstallT3Commands({
+         <T>
+-          Skip the install if you already have <code className="font-mono">t3</code>. If{" "}
+-          <code className="font-mono">t3</code> is not found after installing, add the folder the
+-          installer names to your PATH.
++          Skip the install if you already have the upstream <code className="font-mono">t3</code>{" "}
++          CLI. If <code className="font-mono">t3</code> is not found after installing, add the
++          folder the installer names to your PATH.
+         </T>
+diff --git a/apps/web/src/components/ServerUpdateAction.tsx b/apps/web/src/components/ServerUpdateAction.tsx
+index 1fa745a..73c6db0 100644
+--- a/apps/web/src/components/ServerUpdateAction.tsx
++++ b/apps/web/src/components/ServerUpdateAction.tsx
+@@ -91,3 +91,3 @@ function CrossTrackNote() {
+     <span className="text-muted-foreground text-xs">
+-      <T>Switch tracks in About → Update track</T>
++      <T>This server is on a different release track.</T>
+     </span>
+diff --git a/apps/web/src/components/chat/FeedbackRequestCard.tsx b/apps/web/src/components/chat/FeedbackRequestCard.tsx
+index 09d5f10..2055867 100644
+--- a/apps/web/src/components/chat/FeedbackRequestCard.tsx
++++ b/apps/web/src/components/chat/FeedbackRequestCard.tsx
+@@ -1,9 +1,5 @@
+ import { T, msg, useMessages } from "gt-react";
+-import * as Function from "effect/Function";
+ import {
+-  feedbackCardPreview,
+-  feedbackConversationHint,
+   feedbackPreviewFields,
+   feedbackRequestDisplay,
+-  feedbackRequestFailureMessage,
+   type FeedbackRequestItem,
+@@ -12,6 +8,2 @@ import {
+ } from "@t3tools/client-runtime/feedback-request";
+-import {
+-  isAtomCommandInterrupted,
+-  squashAtomCommandFailure,
+-} from "@t3tools/client-runtime/state/runtime";
+ import type { AgentFeedbackPreview } from "@t3tools/contracts/agentFeedback";
+@@ -20,10 +12,4 @@ import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orches
+ import { CheckIcon, ChevronDownIcon, LockIcon, MessageSquareIcon, MinusIcon } from "lucide-react";
+-import { useAtomValue } from "@effect/atom-react";
+-import { useRef, useState } from "react";
+ 
+-import { serverEnvironment } from "../../state/server";
+-import { useAtomCommand } from "../../state/use-atom-command";
+-import { Button } from "../ui/button";
+ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+-import { Switch } from "../ui/switch";
+ import { WorkLogButton } from "./WorkLog";
+@@ -78,41 +64,2 @@ function PendingFeedbackRequest(props: {
+   const m = useMessages();
+-  const answer = useAtomCommand(serverEnvironment.answerFeedbackRequest, {
+-    label: "answer feedback request",
+-    reportFailure: false,
+-  });
+-  const canAnswer = useAtomValue(
+-    serverEnvironment.answerFeedbackRequest.permissionAtom(props.environmentId),
+-  );
+-  const [submitting, setSubmitting] = useState(false);
+-  const [error, setError] = useState<string | null>(null);
+-  const [includeConversation, setIncludeConversation] = useState(false);
+-  // Two clicks can land before a render.
+-  const inFlight = useRef(false);
+-
+-  const send = async (reply: "send" | "decline") => {
+-    if (inFlight.current) return;
+-    inFlight.current = true;
+-    setSubmitting(true);
+-    setError(null);
+-    const result = await answer({
+-      environmentId: props.environmentId,
+-      input: {
+-        threadId: props.item.threadId,
+-        turnItemId: props.item.id,
+-        answer: reply,
+-        includeConversation,
+-      },
+-    }).finally(() => {
+-      inFlight.current = false;
+-      setSubmitting(false);
+-    });
+-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+-    Function.pipe(
+-      squashAtomCommandFailure(result),
+-      (failure) => feedbackRequestFailureMessage(failure, m),
+-      setError,
+-    );
+-  };
+-  const disabled = submitting || !canAnswer;
+-
+   return (
+@@ -126,52 +73,13 @@ function PendingFeedbackRequest(props: {
+         <h3 className="min-w-0 flex-1 text-sm font-medium text-foreground">
+-          <T>Send this report to the T3 team?</T>
++          <T>Agent feedback is off</T>
+         </h3>
+       </div>
+-      <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5">
++      <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-background px-2.5 py-2.5">
+         <p className="min-w-0 px-1 text-xs text-muted-foreground">
+-          <T>This is everything that leaves your machine. Nothing is sent unless you press Send.</T>
++          <T>
++            Relay never sends agent feedback. This report was not sent to the T3 team, and nothing
++            is sent automatically. Export a diagnostics file from Settings → About → Diagnostics if
++            you want to file your own report.
++          </T>
+         </p>
+-        {props.item.conversationTrace !== undefined ? (
+-          <label className="flex min-w-0 items-center justify-between gap-3 px-1">
+-            <span className="flex min-w-0 flex-col">
+-              <span className="text-sm text-foreground">
+-                <T>Include the conversation</T>
+-              </span>
+-              <span className="text-xs text-muted-foreground">
+-                {feedbackConversationHint(props.item.conversationTrace, m)}
+-              </span>
+-            </span>
+-            <Switch
+-              size="sm"
+-              checked={includeConversation}
+-              onCheckedChange={setIncludeConversation}
+-              disabled={disabled}
+-            />
+-          </label>
+-        ) : null}
+-        <div className="px-1">
+-          <FeedbackPreview preview={feedbackCardPreview(props.item, includeConversation)} />
+-        </div>
+-        {error !== null ? (
+-          <p role="alert" className="px-1 text-xs text-destructive">
+-            {error}
+-          </p>
+-        ) : !canAnswer ? (
+-          <p className="px-1 text-xs text-muted-foreground">
+-            <T>Only someone who can run agents on this machine can send or decline it.</T>
+-          </p>
+-        ) : null}
+-        <div className="flex flex-wrap items-center justify-end gap-1">
+-          <Button type="button" disabled={disabled} onClick={() => void send("send")}>
+-            <T>Send</T>
+-          </Button>
+-          <Button
+-            type="button"
+-            variant="ghost-muted"
+-            disabled={disabled}
+-            onClick={() => void send("decline")}
+-          >
+-            <T>Don't send</T>
+-          </Button>
+-        </div>
+       </div>
+diff --git a/apps/web/src/components/desktopUpdate.logic.ts b/apps/web/src/components/desktopUpdate.logic.ts
+index b299f23..8eeec79 100644
+--- a/apps/web/src/components/desktopUpdate.logic.ts
++++ b/apps/web/src/components/desktopUpdate.logic.ts
+@@ -14,3 +14,3 @@ export type DesktopUpdateButtonAction = "download" | "install" | "none";
+ 
+-const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "pingdotgg/t3code";
++const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "oeirughrepuiohg/relay";
+ const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
+@@ -190,3 +190,3 @@ export function getDesktopUpdateButtonTooltip(
+     return resolve(
+-      msg`This ${{ build: channelSwitchLabel(buildChannel, resolve) }} build ignores ${{ track: channelSwitchLabel(state.channel, resolve) }} releases. Review the update track in Settings to finish the switch.`,
++      msg`This ${{ build: channelSwitchLabel(buildChannel, resolve) }} build ignores ${{ track: channelSwitchLabel(state.channel, resolve) }} releases.`,
+     );
+diff --git a/apps/web/src/components/device/DevicePanel.tsx b/apps/web/src/components/device/DevicePanel.tsx
+index 7969ecc..7bb8d8a 100644
+--- a/apps/web/src/components/device/DevicePanel.tsx
++++ b/apps/web/src/components/device/DevicePanel.tsx
+@@ -334,3 +334,3 @@ export function DevicePanel(props: {
+             <DeviceLoadingView
+-              name={pendingDevice?.name ?? gt`Devices`}
++              name={pendingDevice?.name ?? gt`Mobile devices`}
+               description={
+diff --git a/apps/web/src/components/onboarding/WelcomePage.tsx b/apps/web/src/components/onboarding/WelcomePage.tsx
+index 3fe9cc9..bd1fa18 100644
+--- a/apps/web/src/components/onboarding/WelcomePage.tsx
++++ b/apps/web/src/components/onboarding/WelcomePage.tsx
+@@ -1,2 +1 @@
+-import { useAuth } from "@clerk/react";
+ import { useAtomValue } from "@effect/atom-react";
+@@ -8,4 +7,2 @@ import {
+   AuthProvidersManageScope,
+-  AuthRelayReadScope,
+-  AuthRelayWriteScope,
+   AuthTerminalOperateScope,
+@@ -39,3 +36,2 @@ import * as Atom from "effect/reactivity/Atom";
+ import {
+-  CheckIcon,
+   ChevronDownIcon,
+@@ -44,3 +40,2 @@ import {
+   PlusIcon,
+-  SmartphoneIcon,
+   TerminalIcon,
+@@ -51,3 +46,2 @@ import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } fr
+ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
+-import { MOBILE_APP_URL } from "../../branding";
+ import { isElectron } from "../../env";
+@@ -55,8 +49,4 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
+ import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
+-import { useCloudLinkState } from "../../cloud/cloudLinkState";
+-import { hasCloudPublicConfig } from "../../cloud/publicConfig";
+ import { PRIVACY_POLICY_URL } from "../../legalLinks";
+ import { workspaceAreaProps } from "../../lib/workspaceFocus";
+-import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
+-import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
+ import { completeOnboarding } from "../../onboarding/firstRun";
+@@ -79,3 +69,2 @@ import {
+   welcomeAgentState,
+-  welcomeOffersPhone,
+ } from "../../onboarding/welcomePage.logic";
+@@ -95,3 +84,3 @@ import { readProjects, useProjects, waitForProject } from "../../state/entities"
+ import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
+-import { managedTelemetryOffMessage, useManagedPolicy } from "../../state/managedPolicy";
++import { useManagedPolicy } from "../../state/managedPolicy";
+ import { appAtomRegistry } from "../../rpc/atomRegistry";
+@@ -115,3 +104,2 @@ import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog
+ import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
+-import { useTelemetryLockedOffMessage } from "../settings/TelemetrySettings";
+ import { TerminalViewport } from "../ThreadTerminalDrawer";
+@@ -129,3 +117,2 @@ import { Checkbox } from "../ui/checkbox";
+ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+-import { QRCodeSvg } from "../ui/qr-code";
+ import { ScrollArea } from "../ui/scroll-area";
+@@ -144,4 +131,4 @@ const SCAN_LIMIT_MESSAGE = msg(
+ /**
+- * First-run page for one computer: its agents, the projects found in agent history, and the
+- * phone app. Every part is optional except one ready agent to start chatting.
++ * First-run page for one computer: its agents and the projects found in agent history.
++ * Every part is optional except one ready agent to start chatting.
+  */
+@@ -169,15 +156,6 @@ export function WelcomePage({
+   const agentReady = readyCount > 0;
+-  // Projects and the phone wait for an agent, unless Settings opened the page to import projects.
++  // Projects wait for an agent, unless Settings opened the page to import projects.
+   const projectsOpen = agentReady || reviewProjects;
+-  // The phone and `t3` on PATH belong to the primary computer, so only it offers them.
++  // `t3` on PATH belongs to the primary computer, so only it offers setup.
+   const isPrimary = usePrimaryEnvironmentId() === environmentId;
+-  // The same access Settings → Sharing & access checks.
+-  const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
+-  const canWriteRelay = useEnvironmentScope(environmentId, AuthRelayWriteScope);
+-  const showPhone = welcomeOffersPhone({
+-    isPrimary,
+-    cloud: hasCloudPublicConfig(),
+-    canShare: canReadRelay && canWriteRelay,
+-    policy: useManagedPolicy(environmentId),
+-  });
+   const [storedSelection, storeSelection] = useLocalStorage(
+@@ -360,3 +338,2 @@ export function WelcomePage({
+             ) : null}
+-            {projectsOpen && showPhone ? <PhoneSection environmentId={environmentId} /> : null}
+             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+@@ -399,3 +376,3 @@ export function WelcomePage({
+             </div>
+-            <TelemetryNotice environmentId={environmentId} />
++            <TelemetryNotice />
+           </div>
+@@ -407,3 +384,3 @@ export function WelcomePage({
+ 
+-/** A bright first sentence and a muted second one, as on the phone's Welcome. */
++/** A bright first sentence and a muted second one. */
+ function WelcomeHeadline({
+@@ -448,40 +425,19 @@ function WelcomeHeadline({
+ 
+-function TelemetryNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
+-  const messages = useMessages();
+-  const lockedOff = useTelemetryLockedOffMessage();
+-  const telemetryOff =
+-    managedTelemetryOffMessage(useManagedPolicy(environmentId), messages) ?? lockedOff;
++function TelemetryNotice() {
+   return (
+     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
+-      {telemetryOff === undefined ? (
+-        <T>
+-          T3 Code collects pseudonymous product usage data to improve the app. To change the level
+-          or turn it off, open Settings. For details, see the{" "}
+-          <a
+-            className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
+-            href={PRIVACY_POLICY_URL}
+-            target="_blank"
+-            rel="noreferrer noopener"
+-          >
+-            privacy policy
+-          </a>
+-          .
+-        </T>
+-      ) : (
+-        <>
+-          {telemetryOff}{" "}
+-          <T>
+-            See the{" "}
+-            <a
+-              className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
+-              href={PRIVACY_POLICY_URL}
+-              target="_blank"
+-              rel="noreferrer noopener"
+-            >
+-              privacy policy
+-            </a>
+-            .
+-          </T>
+-        </>
+-      )}
++      <T>
++        Relay collects no telemetry. It sends no product usage data, error reports, or diagnostics
++        from this app. Data leaves this device only when you export a file or file a report
++        yourself. See the{" "}
++        <a
++          className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
++          href={PRIVACY_POLICY_URL}
++          target="_blank"
++          rel="noreferrer noopener"
++        >
++          privacy policy
++        </a>
++        .
++      </T>
+     </p>
+@@ -1245,149 +1201,2 @@ function ProjectsSection({
+ 
+-function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+-  const gt = useGT();
+-  const [open, setOpen] = useState(false);
+-  return (
+-    <WelcomeSection title={gt`Phone`}>
+-      <Collapsible open={open} onOpenChange={setOpen}>
+-        <div className="flex min-h-10 items-center gap-3 py-1">
+-          <RowIcon>
+-            <SmartphoneIcon className="size-4" />
+-          </RowIcon>
+-          <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
+-            <T>Use T3 Code on your phone</T>
+-          </span>
+-          <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
+-            {open ? gt`Hide` : gt`Set up`}
+-            <ChevronDownIcon className={cn("size-3.5", open && "rotate-180")} />
+-          </CollapsibleTrigger>
+-        </div>
+-        <CollapsiblePanel>
+-          <div className="flex items-center gap-8 pt-2 pb-3 pl-8">
+-            <ol className="min-w-0 flex-1 space-y-5">
+-              <PhoneStep step={1}>
+-                <p className="text-sm text-foreground">
+-                  <T>Scan with your phone to get the app.</T>
+-                </p>
+-              </PhoneStep>
+-              <PhoneStep step={2}>
+-                <PhoneConnectLink environmentId={environmentId} />
+-              </PhoneStep>
+-            </ol>
+-            {/* One code for both stores: the link opens the store that matches the phone. */}
+-            <div className="shrink-0 rounded-lg bg-white p-1.5">
+-              <QRCodeSvg
+-                value={MOBILE_APP_URL}
+-                size={124}
+-                level="M"
+-                marginSize={2}
+-                title={gt`T3 Code app for iPhone and Android`}
+-              />
+-            </div>
+-          </div>
+-        </CollapsiblePanel>
+-      </Collapsible>
+-    </WelcomeSection>
+-  );
+-}
+-
+-function PhoneStep({ step, children }: { readonly step: number; readonly children: ReactNode }) {
+-  return (
+-    <li className="flex gap-3">
+-      <span className="w-3 shrink-0 text-sm text-muted-foreground tabular-nums">{step}</span>
+-      <div className="flex min-w-0 flex-col items-start gap-2">{children}</div>
+-    </li>
+-  );
+-}
+-
+-function PhoneConnectLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
+-  const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
+-  const gt = useGT();
+-  const loadFailed = useClerkLoadFailed();
+-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+-  const linkState = useCloudLinkState(environmentId);
+-  const refreshLinkState = useEffectEvent(linkState.refresh);
+-  // The server rechecks the tunnel every 30 s; read its latest result while this panel is open.
+-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 30 s interval that refreshes the cloud link reachability while mounted
+-  useEffect(() => {
+-    const interval = window.setInterval(() => refreshLinkState(), 30_000);
+-    return () => window.clearInterval(interval);
+-  }, []);
+-  const link = linkState.data;
+-  // The phone reaches this computer through its tunnel; older servers leave that flag out.
+-  const shared =
+-    link !== null &&
+-    link.linked &&
+-    link.linkRevoked !== true &&
+-    link.cloudUserId === userId &&
+-    link.managedTunnelActive !== false;
+-  // The server checks the tunnel on its own; until it has, the result is unknown.
+-  const reachability = shared ? link.reachability?.status : undefined;
+-  const settingsLink = (label: string) => (
+-    <Button variant="outline" size="xs" render={<Link to="/settings/access" />}>
+-      {label}
+-    </Button>
+-  );
+-  if (isSignedIn && link === null && linkState.isPending) {
+-    return (
+-      <p className="text-sm text-muted-foreground">
+-        <T>Checking T3 Connect…</T>
+-      </p>
+-    );
+-  }
+-  if (isSignedIn && linkState.error !== null) {
+-    return (
+-      <>
+-        <p className="text-sm text-foreground">
+-          <T>Could not check T3 Connect.</T>
+-        </p>
+-        {settingsLink(gt`Check T3 Connect`)}
+-      </>
+-    );
+-  }
+-  if (isSignedIn && reachability === "reachable") {
+-    return (
+-      <p className="flex gap-1.5 text-sm text-foreground">
+-        <CheckIcon className="mt-0.5 size-4 shrink-0 text-success-foreground" />
+-        <T>Your phone can reach this computer. Sign in to the app with the same account.</T>
+-      </p>
+-    );
+-  }
+-  if (isSignedIn && shared && reachability === undefined) {
+-    return (
+-      <p className="text-sm text-foreground">
+-        <T>T3 Connect is on for this computer. Sign in to the app with the same account.</T>
+-      </p>
+-    );
+-  }
+-  if (isSignedIn) {
+-    // Signing in alone does not share this computer, for example after "Not now".
+-    return (
+-      <>
+-        <p className="text-sm text-foreground">
+-          {shared
+-            ? gt`T3 Connect is on, but the app cannot reach this computer.`
+-            : gt`Signed in. Share this computer so the app can reach it.`}
+-        </p>
+-        {settingsLink(shared ? gt`Check T3 Connect` : gt`Set up T3 Connect`)}
+-      </>
+-    );
+-  }
+-  return (
+-    <>
+-      <p className="text-sm text-foreground">
+-        <T>Sign in to T3 Connect here, then in the app with the same account.</T>
+-      </p>
+-      {loadFailed ? (
+-        <Button variant="outline" size="xs" onClick={retryClerkLoad}>
+-          <T>Retry sign-in</T>
+-        </Button>
+-      ) : (
+-        <Button variant="outline" size="xs" disabled={!isLoaded} onClick={openAuthPrompt}>
+-          <T>Sign in to T3 Connect</T>
+-        </Button>
+-      )}
+-    </>
+-  );
+-}
+-
+ function TerminalAction({
+diff --git a/apps/web/src/components/settings/AboutSettingsPanel.browser.test.tsx b/apps/web/src/components/settings/AboutSettingsPanel.browser.test.tsx
+index 6aa1af8..4845d4e 100644
+--- a/apps/web/src/components/settings/AboutSettingsPanel.browser.test.tsx
++++ b/apps/web/src/components/settings/AboutSettingsPanel.browser.test.tsx
+@@ -39,6 +39,4 @@ it("reports the running Nightly app, not the custom frontend's Stable build vers
+ 
+-  await expect
+-    .element(screen.getByRole("combobox", { name: "Update track" }))
+-    .toHaveTextContent("Nightly");
+   expect.soft(screen.container.textContent).toContain(upToDateNightly.currentVersion);
++  expect.soft(screen.container.textContent).not.toContain("Update track");
+   expect.soft(screen.container.textContent).not.toContain("still runs Stable");
+diff --git a/apps/web/src/components/settings/AccessSettingsSection.tsx b/apps/web/src/components/settings/AccessSettingsSection.tsx
+index 4da8c5a..fc7ee6e 100644
+--- a/apps/web/src/components/settings/AccessSettingsSection.tsx
++++ b/apps/web/src/components/settings/AccessSettingsSection.tsx
+@@ -108,2 +108,3 @@ export function AccessSettingsSection() {
+   const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
++  const cloudConfigured = hasCloudPublicConfig();
+   const [showsPermissions, setShowsPermissions] = useState(false);
+@@ -124,3 +125,3 @@ export function AccessSettingsSection() {
+           id={ACCESS_SETTINGS_SECTION_ID}
+-          title={gt`Settings`}
++          title={gt`Access`}
+           description={gt`A change applies to every environment that is connected and allows it.`}
+@@ -128,2 +129,4 @@ export function AccessSettingsSection() {
+           {ACCESS_SETTINGS.map(({ id }) => {
++            // T3 Connect, guest, activity, and webhook controls need the cloud service.
++            if (!cloudConfigured && id !== "preview") return null;
+             const { title } = setting(SEARCH_IDS[id]);
+diff --git a/apps/web/src/components/settings/CliCommandSettingsRow.tsx b/apps/web/src/components/settings/CliCommandSettingsRow.tsx
+index c020c18..cd6f048 100644
+--- a/apps/web/src/components/settings/CliCommandSettingsRow.tsx
++++ b/apps/web/src/components/settings/CliCommandSettingsRow.tsx
+@@ -1,3 +1,3 @@
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+-import { msg, T, useMessages } from "gt-react";
++import { msg, T, useGT, useMessages } from "gt-react";
+ import { useState } from "react";
+@@ -17,5 +17,5 @@ import { useSearchableSetting } from "./settingsSearch";
+ const FAILURE_TITLES = {
+-  install: msg("Could not install t3"),
+-  uninstall: msg("Could not remove t3"),
+-  addToPath: msg("Could not add t3 to PATH"),
++  install: msg("Could not install the upstream CLI"),
++  uninstall: msg("Could not remove the upstream CLI"),
++  addToPath: msg("Could not add the upstream CLI to PATH"),
+ } as const;
+@@ -60,2 +60,3 @@ export function CliCommandSettingsRow() {
+   const resolve = useMessages();
++  const gt = useGT();
+ 
+@@ -65,3 +66,3 @@ export function CliCommandSettingsRow() {
+     ? resolve(
+-        msg`Another t3 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use T3 Code's.`,
++        msg`Another t3 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use the upstream CLI.`,
+       )
+@@ -70,3 +71,3 @@ export function CliCommandSettingsRow() {
+         ? resolve(
+-            msg`Run T3 Code's CLI as \`t3\` from any terminal in WSL (${{ distro: state.wslDistro }}).`,
++            msg`Install the upstream CLI as \`t3\` to run it from any terminal in WSL (${{ distro: state.wslDistro }}).`,
+           )
+@@ -80,3 +81,3 @@ export function CliCommandSettingsRow() {
+       : !installed
+-        ? resolve(msg("Run T3 Code's CLI as `t3` from any terminal."))
++        ? resolve(msg("The upstream `t3` CLI, available from any terminal."))
+         : state.onPath
+@@ -100,2 +101,3 @@ export function CliCommandSettingsRow() {
+       {...searchableSetting("cli-command")}
++      title={gt`Upstream CLI`}
+       description={description}
+diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
+index 893db32..8a22001 100644
+--- a/apps/web/src/components/settings/ConnectionsSettings.tsx
++++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
+@@ -100,2 +100,5 @@ import {
+ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
++import { isElectron } from "../../env";
++import { isMacPlatform } from "../../lib/utils";
++import { hasDesktopNotifications, hasNotificationSound } from "~/threadNotifications";
+ import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
+@@ -157,2 +160,4 @@ import { MachineConnections } from "./MachineConnections";
+ import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
++import { useNotificationMode } from "./useNotificationMode";
++import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+ 
+@@ -176,8 +181,42 @@ function LocalVersionStatusLabel() {
+ 
+-/** Environments lists the machines this app connects to; access covers who may reach one of them. */
+-export function ConnectionsSettings({ view }: { readonly view: "environments" | "access" }) {
+-  return view === "access" ? (
+-    <AccessSettings />
+-  ) : (
+-    <ConnectionsSettingsContent view="environments" accessEnvironmentId={null} />
++function KeepRunningInTrayRow() {
++  const searchableSetting = useSearchableSetting();
++  const { mode, setMode, requesting, permissionMessage } = useNotificationMode();
++  const gt = useGT();
++  const settings = useScopedSettings();
++  const updateSettings = useUpdateScopedSettings();
++  return (
++    <SettingsRow
++      {...searchableSetting("keep-running-in-tray")}
++      devicePreference
++      description={
++        navigator.platform.toLowerCase().includes("linux")
++          ? gt`Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon. If your desktop has no system tray, closing the window quits T3 Code.`
++          : gt`Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon.`
++      }
++      status={permissionMessage}
++      control={
++        <>
++          {settings.keepRunningInTray && !hasDesktopNotifications(mode) ? (
++            <Button
++              size="xs"
++              variant="secondary"
++              disabled={requesting}
++              onClick={() =>
++                void setMode(
++                  hasNotificationSound(mode) ? "notifications-and-sound" : "notifications",
++                )
++              }
++            >
++              <T>Turn on notifications</T>
++            </Button>
++          ) : null}
++          <Switch
++            checked={settings.keepRunningInTray}
++            onCheckedChange={(checked) => updateSettings({ keepRunningInTray: Boolean(checked) })}
++            aria-label={gt`Keep running in tray`}
++          />
++        </>
++      }
++    />
+   );
+@@ -185,2 +224,7 @@ export function ConnectionsSettings({ view }: { readonly view: "environments" |
+ 
++/** One Machines page holds environments, this machine's access, and its clients. */
++export function ConnectionsSettings(_props: { readonly view: "environments" | "access" }) {
++  return <ConnectionsSettingsContent view="environments" accessEnvironmentId={null} />;
++}
++
+ /** Opens an environment's page with the dialog for a new pairing link. */
+@@ -199,3 +243,15 @@ const ENVIRONMENT_FALLBACKS = {
+ 
+-function AccessSettings() {
++/** Settings on the consolidated Machines page that stay put rather than scope access. */
++const MACHINE_PAGE_SECTION_TARGETS: ReadonlySet<string> = new Set([
++  "remote-environments",
++  "linked-environments",
++  "local-environment",
++  "keep-running-in-tray",
++  "load-balancing",
++  "pull-request-routing",
++  "this-app",
++  "background",
++]);
++
++function AccessSettingsContent() {
+   const { search } = useSettingsScope();
+@@ -204,2 +260,4 @@ function AccessSettings() {
+   const navigate = useNavigate();
++  const pathname = useLocation({ select: (location) => location.pathname });
++  const routePath = pathname === "/settings/access" ? "/settings/access" : "/settings/connections";
+   const machine = search.machine === undefined ? null : EnvironmentId.make(search.machine);
+@@ -210,20 +268,18 @@ function AccessSettings() {
+     return (
+-      <SettingsPageContainer>
+-        <div className="flex flex-wrap items-center gap-3 px-3 text-sm text-muted-foreground sm:px-4">
+-          <p>{m(msg("This environment is no longer available."))}</p>
+-          <Button
+-            size="xs"
+-            variant="outline"
+-            onClick={() =>
+-              void navigate({
+-                to: "/settings/access",
+-                search: (previous) => ({ ...previous, machine: undefined }),
+-                hash: "",
+-              })
+-            }
+-          >
+-            {gt`All environments`}
+-          </Button>
+-        </div>
+-      </SettingsPageContainer>
++      <div className="flex flex-wrap items-center gap-3 px-3 text-sm text-muted-foreground sm:px-4">
++        <p>{m(msg("This environment is no longer available."))}</p>
++        <Button
++          size="xs"
++          variant="outline"
++          onClick={() =>
++            void navigate({
++              to: routePath,
++              search: (previous) => ({ ...previous, machine: undefined }),
++              hash: "",
++            })
++          }
++        >
++          {gt`All environments`}
++        </Button>
++      </div>
+     );
+@@ -234,2 +290,3 @@ function AccessSettings() {
+     target !== "" &&
++    !MACHINE_PAGE_SECTION_TARGETS.has(target) &&
+     !everyClient &&
+@@ -240,3 +297,3 @@ function AccessSettings() {
+       <Navigate
+-        to="/settings/access"
++        to={routePath}
+         search={(previous) => ({
+@@ -252,3 +309,3 @@ function AccessSettings() {
+     void navigate({
+-      to: "/settings/access",
++      to: routePath,
+       search: (previous) => ({ ...previous, machine: environmentId }),
+@@ -262,33 +319,28 @@ function AccessSettings() {
+   };
++  if (several && machine === null) {
++    return (
++      <>
++        <AccessClientsSettings environmentId={null} {...links} />
++        <AccessSettingsSection />
++      </>
++    );
++  }
++  // Keyed so pairing credentials and pending work never carry over to another environment.
+   return (
+-    <SettingsPageContainer
+-      searchTargetFallbacks={
+-        several && machine === null ? CLIENTS_FALLBACKS : ENVIRONMENT_FALLBACKS
++    <ConnectionsSettingsContent
++      key={accessEnvironmentId ?? "none"}
++      view="access"
++      accessEnvironmentId={accessEnvironmentId}
++      renderClients={({ createLink, sharing }) =>
++        accessEnvironmentId === null ? null : (
++          <AccessClientsSettings
++            environmentId={accessEnvironmentId}
++            createLink={createLink}
++            sharing={sharing}
++            {...links}
++          />
++        )
+       }
+-    >
+-      {several && machine === null ? (
+-        <>
+-          <AccessClientsSettings environmentId={null} {...links} />
+-          <AccessSettingsSection />
+-        </>
+-      ) : (
+-        // Keyed so pairing credentials and pending work never carry over to another environment.
+-        <ConnectionsSettingsContent
+-          key={accessEnvironmentId ?? "none"}
+-          view="access"
+-          accessEnvironmentId={accessEnvironmentId}
+-          renderClients={({ createLink, sharing }) =>
+-            accessEnvironmentId === null ? null : (
+-              <AccessClientsSettings
+-                environmentId={accessEnvironmentId}
+-                createLink={createLink}
+-                sharing={sharing}
+-                {...links}
+-              />
+-            )
+-          }
+-          createsLink={target === CREATE_LINK_TARGET}
+-        />
+-      )}
+-    </SettingsPageContainer>
++      createsLink={target === CREATE_LINK_TARGET}
++    />
+   );
+@@ -317,2 +369,10 @@ function ConnectionsSettingsContent({
+   const peerLinkHosts = usePeerLinkHosts();
++  const { search: settingsSearch } = useSettingsScope();
++  const accessMachine =
++    settingsSearch.machine === undefined ? null : EnvironmentId.make(settingsSearch.machine);
++  const { candidates: accessCandidates } = useAccessEnvironment(accessMachine);
++  const accessSearchFallbacks =
++    accessCandidates.length > 1 && accessMachine === null
++      ? CLIENTS_FALLBACKS
++      : ENVIRONMENT_FALLBACKS;
+   const removeEnvironment = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
+@@ -1344,3 +1404,3 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+                     ? gt`Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.`
+-                    : gt`Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. T3 Code will restart.`}
++                    : gt`Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. T3 Code will restart.`}
+                 </AlertDialogDescription>
+@@ -1622,3 +1682,3 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+   return (
+-    <SettingsPageContainer>
++    <SettingsPageContainer searchTargetFallbacks={accessSearchFallbacks}>
+       {desktopBridge ? (
+@@ -1628,5 +1688,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+       ) : null}
++      {isElectron && !isMacPlatform(navigator.platform) ? (
++        <SettingsSection id="background" title={gt`Background`}>
++          <KeepRunningInTrayRow />
++        </SettingsSection>
++      ) : null}
+       <SettingsSection
+         {...searchableSetting("remote-environments")}
+-        title={gt`Machines`}
++        title={gt`Environments`}
+         titleAction={
+@@ -1672,3 +1737,2 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+           <EnvironmentsMap
+-            footerId={searchableSetting("linked-environments").id}
+             onAddEnvironment={openAddEnvironment}
+@@ -1747,14 +1811,13 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+       ) : null}
+-      {environmentsView === "list"
+-        ? peerLinkHosts.map((environment, index) => (
+-            <LinkedEnvironmentsSettings
+-              key={environment.environmentId}
+-              environmentId={environment.environmentId}
+-              environmentLabel={peerLinkHosts.length > 1 ? environment.label : null}
+-              isSearchTarget={index === 0}
+-            />
+-          ))
+-        : null}
++      {peerLinkHosts.map((environment, index) => (
++        <LinkedEnvironmentsSettings
++          key={environment.environmentId}
++          environmentId={environment.environmentId}
++          environmentLabel={peerLinkHosts.length > 1 ? environment.label : null}
++          isSearchTarget={index === 0}
++        />
++      ))}
+       <LoadBalancingSettings environments={loadBalancingEnvironments} />
+       <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
++      <AccessSettingsContent />
+     </SettingsPageContainer>
+diff --git a/apps/web/src/components/settings/DiagnosticsSettings.logic.ts b/apps/web/src/components/settings/DiagnosticsSettings.logic.ts
+index 411bf00..cab352f 100644
+--- a/apps/web/src/components/settings/DiagnosticsSettings.logic.ts
++++ b/apps/web/src/components/settings/DiagnosticsSettings.logic.ts
+@@ -33 +33,136 @@ export function formatShortProcessName(process: {
+ }
++
++export interface DiagnosticsReportInput {
++  readonly appVersion: string;
++  readonly channel: string;
++  readonly surface: "desktop" | "web";
++  readonly platform: string;
++  readonly trace: {
++    readonly recordCount: number;
++    readonly failureCount: number;
++    readonly slowSpanCount: number;
++    readonly parseErrorCount: number;
++    readonly interruptionCount: number;
++  } | null;
++  readonly processes: {
++    readonly processCount: number;
++    readonly totalCpuPercent: number;
++    readonly totalRssBytes: number;
++  } | null;
++  readonly resourceHistory: {
++    readonly windowMs: number;
++    readonly bucketMs: number;
++    readonly sampleIntervalMs: number;
++    readonly retainedSampleCount: number;
++    readonly totalCpuSecondsApprox: number;
++  } | null;
++}
++
++export interface DiagnosticsReport {
++  readonly format: "relay-diagnostics-v1";
++  readonly generatedAt: string;
++  readonly app: {
++    readonly version: string;
++    readonly channel: string;
++    readonly surface: "desktop" | "web";
++    readonly platform: string;
++  };
++  readonly trace: DiagnosticsReportInput["trace"];
++  readonly processes: DiagnosticsReportInput["processes"];
++  readonly resourceHistory: DiagnosticsReportInput["resourceHistory"];
++}
++
++const SAFE_TEXT_CHARACTERS = /[^A-Za-z0-9 ._+()-]/gu;
++const MAX_LABEL_LENGTH = 80;
++
++function safeLabel(value: string, maxLength = MAX_LABEL_LENGTH): string {
++  const raw = typeof value === "string" ? value : "";
++  const sanitized = raw
++    .replaceAll(/\s+/gu, " ")
++    .replaceAll(SAFE_TEXT_CHARACTERS, "?")
++    .trim()
++    .slice(0, maxLength);
++  return sanitized === "" ? "unknown" : sanitized;
++}
++
++function safeCount(value: number): number {
++  return Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
++}
++
++function safeDecimal(value: number, digits = 2): number {
++  if (!Number.isFinite(value)) return 0;
++  const factor = 10 ** digits;
++  return Math.round(Math.max(0, value) * factor) / factor;
++}
++
++/** A stable channel label from a version string, never free-form text. */
++export function diagnosticsChannel(version: string): string {
++  return /-(nightly|preview|beta|dev)\./iu.exec(version)?.[1]?.toLowerCase() ?? "stable";
++}
++
++/**
++ * Builds a redacted report from an explicit allowlist. Only version, platform, and aggregate
++ * numbers are copied from the input, so commands, paths, logs, hosts, and messages cannot leak.
++ */
++export function buildDiagnosticsReport(
++  input: DiagnosticsReportInput,
++  generatedAt: string = new Date().toISOString(),
++): DiagnosticsReport {
++  const parsedTime = Date.parse(generatedAt);
++  const generated = new Date(Number.isFinite(parsedTime) ? parsedTime : 0).toISOString();
++  return {
++    format: "relay-diagnostics-v1",
++    generatedAt: generated,
++    app: {
++      version: safeLabel(input.appVersion),
++      channel: safeLabel(input.channel, 24),
++      surface: input.surface === "desktop" ? "desktop" : "web",
++      platform: safeLabel(input.platform),
++    },
++    trace: input.trace
++      ? {
++          recordCount: safeCount(input.trace.recordCount),
++          failureCount: safeCount(input.trace.failureCount),
++          slowSpanCount: safeCount(input.trace.slowSpanCount),
++          parseErrorCount: safeCount(input.trace.parseErrorCount),
++          interruptionCount: safeCount(input.trace.interruptionCount),
++        }
++      : null,
++    processes: input.processes
++      ? {
++          processCount: safeCount(input.processes.processCount),
++          totalCpuPercent: safeDecimal(input.processes.totalCpuPercent),
++          totalRssBytes: safeCount(input.processes.totalRssBytes),
++        }
++      : null,
++    resourceHistory: input.resourceHistory
++      ? {
++          windowMs: safeCount(input.resourceHistory.windowMs),
++          bucketMs: safeCount(input.resourceHistory.bucketMs),
++          sampleIntervalMs: safeCount(input.resourceHistory.sampleIntervalMs),
++          retainedSampleCount: safeCount(input.resourceHistory.retainedSampleCount),
++          totalCpuSecondsApprox: safeDecimal(input.resourceHistory.totalCpuSecondsApprox),
++        }
++      : null,
++  };
++}
++
++export function formatDiagnosticsReport(report: DiagnosticsReport): string {
++  return `${JSON.stringify(report, null, 2)}\n`;
++}
++
++export function diagnosticsReportFilename(report: DiagnosticsReport): string {
++  const version = report.app.version.replaceAll(/[^A-Za-z0-9._-]/gu, "-");
++  const timestamp = report.generatedAt.replaceAll(/[^0-9A-Za-z]/gu, "");
++  return `relay-diagnostics-${version}-${timestamp}.json`;
++}
++
++export function downloadDiagnosticsReport(filename: string, contents: string): void {
++  const blob = new Blob([contents], { type: "application/json;charset=utf-8" });
++  const url = URL.createObjectURL(blob);
++  const anchor = document.createElement("a");
++  anchor.href = url;
++  anchor.download = filename;
++  anchor.click();
++  window.setTimeout(() => URL.revokeObjectURL(url), 0);
++}
+diff --git a/apps/web/src/components/settings/DiagnosticsSettings.tsx b/apps/web/src/components/settings/DiagnosticsSettings.tsx
+index d0b30ef..ab4b2ff 100644
+--- a/apps/web/src/components/settings/DiagnosticsSettings.tsx
++++ b/apps/web/src/components/settings/DiagnosticsSettings.tsx
+@@ -11,4 +11,7 @@ import type {
+   ServerProcessDiagnosticsEntry,
++  ServerProcessDiagnosticsResult,
++  ServerProcessResourceHistoryResult,
+   ServerProcessResourceHistorySummary,
+   ServerProcessSignal,
++  ServerTraceDiagnosticsResult,
+ } from "@t3tools/contracts/server";
+@@ -18,7 +21,10 @@ import {
+   AlertTriangleIcon,
++  CheckIcon,
++  ChevronDownIcon,
++  ChevronRightIcon,
+   CopyIcon,
++  DownloadIcon,
++  ExternalLinkIcon,
+   FolderOpenIcon,
+   InfoIcon,
+-  ChevronDownIcon,
+-  ChevronRightIcon,
+ } from "lucide-react";
+@@ -28,3 +34,3 @@ import {
+ } from "@t3tools/client-runtime/state/runtime";
+-import { useRef, useState, type ReactNode } from "react";
++import { useMemo, useRef, useState, type ReactNode } from "react";
+ import { msg, T, useGT, useMessages, Var } from "gt-react";
+@@ -37,2 +43,5 @@ import { formatBytes } from "../../lib/formatBytes";
+ import { cn } from "../../lib/utils";
++import { isElectron } from "../../env";
++import { RELAY_NEW_ISSUE_URL } from "../../legalLinks";
++import { useRunningAppVersion } from "../../state/desktopUpdate";
+ import { ensureLocalApi } from "../../localApi";
+@@ -48,3 +57,8 @@ import { toastManager } from "../ui/toast";
+ import {
++  buildDiagnosticsReport,
++  diagnosticsChannel,
++  diagnosticsReportFilename,
++  downloadDiagnosticsReport,
+   formatDiagnosticsDuration,
++  formatDiagnosticsReport,
+   formatProcessName,
+@@ -754,2 +768,107 @@ function DiagnosticsRefreshButton({
+ 
++function DiagnosticsExport({
++  trace,
++  processes,
++  resourceHistory,
++}: {
++  readonly trace: ServerTraceDiagnosticsResult | null;
++  readonly processes: ServerProcessDiagnosticsResult | null;
++  readonly resourceHistory: ServerProcessResourceHistoryResult | null;
++}) {
++  const gt = useGT();
++  const version = useRunningAppVersion();
++  const report = useMemo(
++    () =>
++      buildDiagnosticsReport({
++        appVersion: version,
++        channel: diagnosticsChannel(version),
++        surface: isElectron ? "desktop" : "web",
++        platform:
++          typeof navigator === "undefined" ? "unknown" : (navigator.platform || "unknown"),
++        trace: trace
++          ? {
++              recordCount: trace.recordCount,
++              failureCount: trace.failureCount,
++              slowSpanCount: trace.slowSpanCount,
++              parseErrorCount: trace.parseErrorCount,
++              interruptionCount: trace.interruptionCount,
++            }
++          : null,
++        processes: processes
++          ? {
++              processCount: processes.processCount,
++              totalCpuPercent: processes.totalCpuPercent,
++              totalRssBytes: processes.totalRssBytes,
++            }
++          : null,
++        resourceHistory: resourceHistory
++          ? {
++              windowMs: resourceHistory.windowMs,
++              bucketMs: resourceHistory.bucketMs,
++              sampleIntervalMs: resourceHistory.sampleIntervalMs,
++              retainedSampleCount: resourceHistory.retainedSampleCount,
++              totalCpuSecondsApprox: resourceHistory.totalCpuSecondsApprox,
++            }
++          : null,
++      }),
++    [version, trace, processes, resourceHistory],
++  );
++  const contents = useMemo(() => formatDiagnosticsReport(report), [report]);
++  const { copyToClipboard, isCopied } = useCopyToClipboard({
++    target: {
++      target: "diagnostics report",
++      unavailableMessage: msg("Clipboard API is unavailable while copying diagnostics report."),
++      failureMessage: msg("Failed to copy diagnostics report to the clipboard."),
++    },
++  });
++
++  return (
++    <SettingsSection id="diagnostics-export" title={gt`Diagnostics export`}>
++      <div className="flex flex-col gap-4 px-4 py-4 sm:px-5">
++        <p className="text-xs text-muted-foreground">
++          <T>
++            Preview and save a redacted report kept on this device. The report uses a safe
++            allowlist: app version, platform, and aggregate counts only. Commands, paths, logs,
++            hostnames, accounts, and messages are never included.
++          </T>
++        </p>
++        <pre
++          aria-label={gt`Redacted diagnostics preview`}
++          className="max-h-72 overflow-auto rounded-lg border border-border/60 bg-muted/30 p-3 font-mono text-xs whitespace-pre-wrap break-words text-foreground/90"
++        >
++          {contents}
++        </pre>
++        <div className="flex flex-wrap items-center gap-2">
++          <Button
++            size="sm"
++            variant="outline"
++            onClick={() => downloadDiagnosticsReport(diagnosticsReportFilename(report), contents)}
++          >
++            <DownloadIcon aria-hidden />
++            <T>Export report file</T>
++          </Button>
++          <Button size="sm" variant="outline" onClick={() => copyToClipboard(contents, undefined)}>
++            {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
++            {isCopied ? <T>Copied</T> : <T>Copy report</T>}
++          </Button>
++          <Button
++            size="sm"
++            variant="outline"
++            render={<a href={RELAY_NEW_ISSUE_URL} target="_blank" rel="noreferrer noopener" />}
++          >
++            <ExternalLinkIcon aria-hidden />
++            <T>Report on GitHub</T>
++          </Button>
++        </div>
++        <p className="text-xs text-muted-foreground">
++          <T>
++            Opening GitHub is a manual step. Relay never uploads or sends this report. Attach the
++            exported file yourself if you want to share it.
++          </T>
++        </p>
++      </div>
++    </SettingsSection>
++  );
++}
++
+ export function DiagnosticsSettingsPanel() {
+@@ -1413,2 +1532,7 @@ function DiagnosticsSettingsBody() {
+       </SettingsSection>
++      <DiagnosticsExport
++        trace={data ?? null}
++        processes={processData ?? null}
++        resourceHistory={resourceData ?? null}
++      />
+       {exportFormEnvironmentId === environmentId && <TelemetryExportSettings />}
+diff --git a/apps/web/src/components/settings/IntegrationsSettings.tsx b/apps/web/src/components/settings/IntegrationsSettings.tsx
+index 7e15b6b..26b8f56 100644
+--- a/apps/web/src/components/settings/IntegrationsSettings.tsx
++++ b/apps/web/src/components/settings/IntegrationsSettings.tsx
+@@ -884,3 +884,3 @@ function DeviceIntegrationSettings() {
+     <>
+-      <SettingsSection id="devices" title={gt`Devices`}>
++      <SettingsSection id="devices" title={gt`Mobile devices`}>
+         <DeviceIntegrationControls
+diff --git a/apps/web/src/components/settings/LabsSettingsPanel.tsx b/apps/web/src/components/settings/LabsSettingsPanel.tsx
+index 5f0f1b5..d51b06e 100644
+--- a/apps/web/src/components/settings/LabsSettingsPanel.tsx
++++ b/apps/web/src/components/settings/LabsSettingsPanel.tsx
+@@ -14,3 +14,3 @@ import { T, useGT, useMessages } from "gt-react";
+ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+-import { isElectron } from "~/env";
++import { useEnvironments } from "~/state/environments";
+ import {
+@@ -20,3 +20,2 @@ import {
+ } from "~/hooks/useSettings";
+-import { isMacPlatform } from "~/lib/utils";
+ import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
+@@ -42,5 +41,3 @@ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeConte
+ import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
+-import { hasDesktopNotifications, hasNotificationSound } from "~/threadNotifications";
+ import { threadPopoutsSupported } from "~/threadPopoutStore";
+-import { useNotificationMode } from "./useNotificationMode";
+ 
+@@ -48,2 +45,6 @@ export function LabsSettingsPanel() {
+   const gt = useGT();
++  const { environments } = useEnvironments();
++  const guestSharingEnabled = environments.some(
++    (environment) => environment.serverConfig?.settings.guestSharingEnabled === true,
++  );
+   return (
+@@ -57,3 +58,7 @@ export function LabsSettingsPanel() {
+         {/* Clerk is only mounted when this build has T3 Connect. */}
+-        {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
++        {hasCloudPublicConfig() ? (
++          <GuestLinksRowWithSignIn />
++        ) : guestSharingEnabled ? (
++          <GuestLinksRow />
++        ) : null}
+         <WorkflowsRow />
+@@ -62,3 +67,2 @@ export function LabsSettingsPanel() {
+         <FastWorktreeCheckoutRow />
+-        {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
+         <DeleteOldToolCallsRow />
+@@ -215,45 +219,2 @@ function BroadcastModeRow() {
+ 
+-function KeepRunningInTrayRow() {
+-  const searchableSetting = useSearchableSetting();
+-  const { mode, setMode, requesting, permissionMessage } = useNotificationMode();
+-  const gt = useGT();
+-  const settings = useScopedSettings();
+-  const updateSettings = useUpdateScopedSettings();
+-  return (
+-    <SettingsRow
+-      {...searchableSetting("keep-running-in-tray")}
+-      devicePreference
+-      description={
+-        navigator.platform.toLowerCase().includes("linux")
+-          ? gt`Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon. If your desktop has no system tray, closing the window quits T3 Code.`
+-          : gt`Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon.`
+-      }
+-      status={permissionMessage}
+-      control={
+-        <>
+-          {settings.keepRunningInTray && !hasDesktopNotifications(mode) ? (
+-            <Button
+-              size="xs"
+-              variant="secondary"
+-              disabled={requesting}
+-              onClick={() =>
+-                void setMode(
+-                  hasNotificationSound(mode) ? "notifications-and-sound" : "notifications",
+-                )
+-              }
+-            >
+-              <T>Turn on notifications</T>
+-            </Button>
+-          ) : null}
+-          <Switch
+-            checked={settings.keepRunningInTray}
+-            onCheckedChange={(checked) => updateSettings({ keepRunningInTray: Boolean(checked) })}
+-            aria-label={gt`Keep running in tray`}
+-          />
+-        </>
+-      }
+-    />
+-  );
+-}
+-
+ function ThreadPopoutWindowsRow() {
+@@ -328,4 +289,4 @@ function GuestLinksRow() {
+           approve. Needs T3 Connect: sign in and link this machine in{" "}
+-          <Link to="/settings/access" className="underline underline-offset-2">
+-            Sharing & access
++          <Link to="/settings/connections" className="underline underline-offset-2">
++            Machines
+           </Link>
+diff --git a/apps/web/src/components/settings/MobileAppSettingsRow.tsx b/apps/web/src/components/settings/MobileAppSettingsRow.tsx
+deleted file mode 100644
+index e12908f..0000000
+--- a/apps/web/src/components/settings/MobileAppSettingsRow.tsx
++++ /dev/null
+@@ -1,73 +0,0 @@
+-import { msg, T, useGT, useMessages, Var } from "gt-react";
+-
+-import { AndroidIcon, AppleIcon } from "../Icons";
+-import { Button } from "../ui/button";
+-import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+-import { QRCodeSvg } from "../ui/qr-code";
+-import { SettingsRow } from "./settingsLayout";
+-import { useSearchableSetting } from "./settingsSearch";
+-
+-const stores = [
+-  {
+-    label: msg("iPhone and iPad"),
+-    store: "App Store",
+-    url: "https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824",
+-    Icon: AppleIcon,
+-  },
+-  {
+-    label: "Android",
+-    store: "Google Play",
+-    url: "https://play.google.com/store/apps/details?id=com.t3tools.t3code",
+-    Icon: AndroidIcon,
+-  },
+-];
+-
+-export function MobileAppSettingsRow() {
+-  const searchableSetting = useSearchableSetting();
+-  const gt = useGT();
+-  const m = useMessages();
+-  return (
+-    <SettingsRow
+-      {...searchableSetting("mobile-app")}
+-      description={gt`Connect to your server from your phone or tablet.`}
+-      control={
+-        <div className="flex items-center gap-2">
+-          {stores.map(({ label, store, url, Icon }) => (
+-            <Popover key={store}>
+-              <PopoverTrigger render={<Button size="sm" variant="outline" />}>
+-                <Icon />
+-                {m(label)}
+-              </PopoverTrigger>
+-              <PopoverPopup align="end">
+-                <div className="flex flex-col items-center gap-3">
+-                  <PopoverTitle>{store}</PopoverTitle>
+-                  <p className="text-xs text-muted-foreground">
+-                    <T>Scan with your phone camera.</T>
+-                  </p>
+-                  <div className="rounded-lg bg-white p-1.5">
+-                    <QRCodeSvg
+-                      value={url}
+-                      size={128}
+-                      level="M"
+-                      marginSize={1}
+-                      title={gt`${{ store }} link`}
+-                    />
+-                  </div>
+-                  <Button
+-                    size="sm"
+-                    variant="outline"
+-                    render={<a href={url} target="_blank" rel="noreferrer noopener" />}
+-                  >
+-                    <T>
+-                      Open <Var>{store}</Var>
+-                    </T>
+-                  </Button>
+-                </div>
+-              </PopoverPopup>
+-            </Popover>
+-          ))}
+-        </div>
+-      }
+-    />
+-  );
+-}
+diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+index cc41792..d0b7efd 100644
+--- a/apps/web/src/components/settings/SettingsPanels.tsx
++++ b/apps/web/src/components/settings/SettingsPanels.tsx
+@@ -3,3 +3,2 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ 
+-import { useAtomValue } from "@effect/atom-react";
+ import { NotificationSettings } from "./NotificationSettings";
+@@ -12,11 +11,9 @@ import {
+ } from "../../hooks/useResizeImageAttachments";
+-import { PRIVACY_POLICY_URL } from "../../legalLinks";
++import { PRIVACY_POLICY_URL, SUPPORT_URL } from "../../legalLinks";
+ import { CheckIcon } from "lucide-react";
+-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
++import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+ import { Link, useNavigate } from "@tanstack/react-router";
+ import { useRef, useState } from "react";
+-import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+ import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+ import {
+-  AgentFeedbackMode,
+   IDLE_COMPACTION_MODES,
+@@ -35,7 +32,3 @@ import {
+ } from "@t3tools/contracts/settings";
+-import {
+-  managedUpdatesDenial,
+-  managedUpdatesMessage,
+-} from "@t3tools/client-runtime/contract-labels";
+-import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
++import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
+ import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
+@@ -44,6 +37,5 @@ import * as Equal from "effect/Equal";
+ import * as Schema from "effect/Schema";
+-import { HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
++import { DESKTOP_DOWNLOAD_URL, HOSTED_APP_CHANNEL } from "../../branding";
+ import { AboutVersionTitle } from "./AboutVersionTitle";
+ import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
+-import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
+ import {
+@@ -59,3 +51,2 @@ import { TraitsPicker } from "../chat/TraitsPicker";
+ import { isElectron } from "../../env";
+-import { buildHostedChannelSelectionUrl, type HostedAppChannel } from "../../hostedPairing";
+ import {
+@@ -77,4 +68,4 @@ import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettin
+ import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
+-import { useDesktopUpdateState, useRunningAppVersion } from "../../state/desktopUpdate";
+-import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
++import { useDesktopUpdateState } from "../../state/desktopUpdate";
++import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
+ import {
+@@ -97,3 +88,2 @@ import {
+   useEnvironmentProvidersIgnoringCheckedAt,
+-  useEnvironments,
+   usePrimaryEnvironmentId,
+@@ -138,11 +128,4 @@ import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
+ import { StorageCleanupSections } from "./StorageSettings";
+-import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
+-import { environmentIdsKey } from "~/state/environmentAtomList";
+-import { environmentSessionStatesAtom } from "~/state/session";
+ import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
+-import { canUpdateServer } from "../ServerUpdateAction";
+ import { confirmAndInstallLocalUpdate, downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
+-import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
+-import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
+-import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
+ 
+@@ -188,13 +171,3 @@ function AboutVersionSection() {
+   const updateState = useDesktopUpdateState();
+-  const appVersion = useRunningAppVersion();
+-  const [switchChannel, setSwitchChannel] = useState<DesktopUpdateChannel | null>(null);
+   const [isUpdateActionPending, setIsUpdateActionPending] = useState(false);
+-  const { environments } = useEnvironments();
+-  const sessionStates = useAtomValue(
+-    environmentSessionStatesAtom(
+-      environmentIdsKey(environments.map(({ environmentId }) => environmentId)),
+-    ),
+-  );
+-  // A second run would replace the first run's progress and local download.
+-  const updateRun = useUpdateEverythingRun();
+   const checkProviderUpdates = useCheckProviderUpdates();
+@@ -202,3 +175,2 @@ function AboutVersionSection() {
+   const hasDesktopBridge = typeof window !== "undefined" && Boolean(window.desktopBridge);
+-  const selectedUpdateChannel = updateState?.channel ?? "latest";
+   // The desktop updates this machine, whose policy the primary environment reports.
+@@ -208,26 +180,2 @@ function AboutVersionSection() {
+     : undefined;
+-  const nightlyDeniedBy =
+-    hasDesktopBridge && primaryPolicy?.limits?.updates?.allowNightly === false
+-      ? primaryPolicy.organization
+-      : undefined;
+-  const selectedHostedAppChannel = hasDesktopBridge ? null : HOSTED_APP_CHANNEL;
+-  // A switch that failed part way leaves this app or a server on the other track.
+-  // With its updater off, a switch cannot move this app, so it is not counted.
+-  const appOffTrack =
+-    updateState?.enabled !== false && desktopUpdateChannelOf(appVersion) !== selectedUpdateChannel;
+-  const unswitchedMachines =
+-    (appOffTrack ? 1 : 0) +
+-    environments.filter(
+-      (environment, index) =>
+-        environment.connection.phase === "connected" &&
+-        canUpdateServer(sessionStates[index]!) &&
+-        awaitsTrackSwitch(
+-          {
+-            serverConfig: environment.serverConfig,
+-            hostedByThisApp: isHostedByThisApp(environment),
+-          },
+-          selectedUpdateChannel,
+-          messages,
+-        ),
+-    ).length;
+ 
+@@ -302,4 +250,3 @@ function AboutVersionSection() {
+     downloading: gt`Downloading…`,
+-    // Off its track, "up to date" only means no switch is pending; Review moves it.
+-    ...(appOffTrack ? {} : { "up-to-date": gt`Up to Date` }),
++    "up-to-date": gt`Up to Date`,
+   };
+@@ -315,5 +262,3 @@ function AboutVersionSection() {
+           variant="link"
+-          onClick={() =>
+-            void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
+-          }
++          onClick={() => void ensureLocalApi().shell.openExternal(DESKTOP_DOWNLOAD_URL)}
+         >
+@@ -355,111 +300,3 @@ function AboutVersionSection() {
+       />
+-      {hasDesktopBridge ? (
+-        <SettingsRow
+-          {...setting("update-track")}
+-          description={
+-            nightlyDeniedBy !== undefined ? (
+-              selectedUpdateChannel === "nightly" ? (
+-                gt`${{ policy: managedUpdatesMessage(nightlyDeniedBy, messages) }} Nightly builds are not available; switch to Stable to keep getting updates.`
+-              ) : (
+-                gt`${{ policy: managedUpdatesMessage(nightlyDeniedBy, messages) }} Nightly builds are not available.`
+-              )
+-            ) : unswitchedMachines > 0 ? (
+-              <>
+-                {gt`${plural(
+-                  { count: unswitchedMachines },
+-                  {
+-                    one: part`${{ count: unswitchedMachines }} machine still runs ${{
+-                      track: channelSwitchLabel(
+-                        selectedUpdateChannel === "nightly" ? "latest" : "nightly",
+-                        messages,
+-                      ),
+-                    }}.`,
+-                    other: part`${{ count: unswitchedMachines }} machines still run ${{
+-                      track: channelSwitchLabel(
+-                        selectedUpdateChannel === "nightly" ? "latest" : "nightly",
+-                        messages,
+-                      ),
+-                    }}.`,
+-                  },
+-                )}`}{" "}
+-                {/* The dialog moves what it can and says why it skips the rest. */}
+-                <Button
+-                  size="xs"
+-                  variant="link"
+-                  disabled={updateRun !== null}
+-                  onClick={() => setSwitchChannel(selectedUpdateChannel)}
+-                >
+-                  <T>Review</T>
+-                </Button>
+-              </>
+-            ) : (
+-              gt`Switches this app and every connected machine whose database the target release supports.`
+-            )
+-          }
+-          managed={updatesDenial}
+-          control={
+-            <Select
+-              value={selectedUpdateChannel}
+-              onValueChange={(value) => {
+-                if (value !== selectedUpdateChannel) {
+-                  setSwitchChannel(value as DesktopUpdateChannel);
+-                }
+-              }}
+-            >
+-              <SelectTrigger
+-                size="sm"
+-                className="w-full sm:w-40"
+-                aria-label={gt`Update track`}
+-                disabled={switchChannel !== null || updateRun !== null}
+-              >
+-                <SelectValue>{channelSwitchLabel(selectedUpdateChannel, messages)}</SelectValue>
+-              </SelectTrigger>
+-              <SelectPopup align="end" alignItemWithTrigger={false}>
+-                <SelectItem hideIndicator value="latest">
+-                  <T>Stable</T>
+-                </SelectItem>
+-                <SelectItem
+-                  hideIndicator
+-                  value="nightly"
+-                  disabled={nightlyDeniedBy !== undefined && selectedUpdateChannel !== "nightly"}
+-                >
+-                  <T>Nightly</T>
+-                </SelectItem>
+-              </SelectPopup>
+-            </Select>
+-          }
+-        />
+-      ) : selectedHostedAppChannel ? (
+-        <SettingsRow
+-          {...setting("update-track")}
+-          description={gt`Switches the hosted app release channel.`}
+-          control={
+-            <Select
+-              value={selectedHostedAppChannel}
+-              onValueChange={(value) => {
+-                if (value === selectedHostedAppChannel) return;
+-                window.location.assign(
+-                  buildHostedChannelSelectionUrl({ channel: value as HostedAppChannel }),
+-                );
+-              }}
+-            >
+-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Update track`}>
+-                <SelectValue>{HOSTED_APP_CHANNEL_LABEL}</SelectValue>
+-              </SelectTrigger>
+-              <SelectPopup align="end" alignItemWithTrigger={false}>
+-                <SelectItem hideIndicator value="latest">
+-                  <T>Latest</T>
+-                </SelectItem>
+-                <SelectItem hideIndicator value="nightly">
+-                  <T>Nightly</T>
+-                </SelectItem>
+-              </SelectPopup>
+-            </Select>
+-          }
+-        />
+-      ) : null}
+       {hasDesktopBridge ? <CliCommandSettingsRow /> : null}
+-      {switchChannel === null ? null : (
+-        <UpdateTrackSwitchDialog channel={switchChannel} onClose={() => setSwitchChannel(null)} />
+-      )}
+     </>
+@@ -532,5 +369,2 @@ export function useSettingsRestore(onRestored?: () => void) {
+       : []),
+-    ...(isElectron && !settings.hostRequestNotificationsEnabled
+-      ? [gt`T3 Connect join requests`]
+-      : []),
+     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
+@@ -737,3 +571,2 @@ export function useSettingsRestore(onRestored?: () => void) {
+       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
+-      hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
+       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
+@@ -924,22 +757,2 @@ export function GeneralSettingsPanel() {
+         />
+-        {isElectron ? (
+-          <SettingsRow
+-            {...setting("host-request-notifications")}
+-            description={
+-              <T>
+-                Show a notification when a machine asks to join. Dismissing or rejecting a request
+-                silences new notifications for 24 hours.
+-              </T>
+-            }
+-            control={
+-              <Switch
+-                checked={settings.hostRequestNotificationsEnabled}
+-                onCheckedChange={(checked) =>
+-                  updateSettings({ hostRequestNotificationsEnabled: checked })
+-                }
+-                aria-label={gt`T3 Connect join requests`}
+-              />
+-            }
+-          />
+-        ) : null}
+       </SettingsSection>
+@@ -1325,6 +1138,2 @@ export function GeneralSettingsPanel() {
+       </SettingsSection>
+-
+-      <SettingsSection id="privacy" title={gt`Privacy & telemetry`}>
+-        <TelemetrySettings />
+-      </SettingsSection>
+     </SettingsPageContainer>
+@@ -2578,69 +2387,12 @@ export function ThreadsSettingsPanel() {
+ 
+-const AGENT_FEEDBACK_MODES = AgentFeedbackMode.literals;
+-const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
+-  off: msg("Off"),
+-  "on-request": msg("When I ask"),
+-  auto: msg("Automatic"),
+-};
+-const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
+-  off: msg("Agents send no feedback to the T3 team."),
+-  "on-request": msg(
+-    "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.",
+-  ),
+-  auto: msg(
+-    "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.",
+-  ),
+-};
+-
+ function AgentFeedbackRow() {
+-  const searchableSetting = useSearchableSetting();
+-  const { scope, connectedEnvironments } = useSettingsScope();
+-  const settings = useScopedSettings();
+-  const updateSettings = useUpdateScopedSettings();
+   const gt = useGT();
+-  const m = useMessages();
+-  const mixed = useScopedSettingsMixed(["agentFeedback"]);
+-  if (
+-    scope.kind === "project" ||
+-    scope.kind === "checkout" ||
+-    connectedEnvironments.length === 0 ||
+-    connectedEnvironments.some(
+-      (environment) => environment.serverConfig?.environment.capabilities.agentFeedback !== true,
+-    )
+-  )
+-    return null;
+   return (
+     <SettingsRow
+-      serverScoped
+-      {...searchableSetting("agent-feedback")}
+-      settingKeys={["agentFeedback"]}
+-      description={
+-        mixed
+-          ? gt`The selected machines use different agent feedback modes.`
+-          : m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode])
+-      }
++      title={gt`Agent feedback`}
++      description={gt`Agent feedback is off in Relay. Agents never send reports or feedback to the T3 team.`}
+       control={
+-        <Select
+-          value={mixed ? null : settings.agentFeedback.mode}
+-          onValueChange={(mode) => {
+-            if (mode !== null) updateSettings({ agentFeedback: { mode } });
+-          }}
+-        >
+-          <div className="w-full sm:w-40">
+-            <SelectTrigger size="sm" aria-label={gt`Agent feedback`}>
+-              <SelectValue>
+-                {(mode: AgentFeedbackMode | null) =>
+-                  mode === null ? gt`Mixed` : m(AGENT_FEEDBACK_MODE_LABELS[mode])
+-                }
+-              </SelectValue>
+-            </SelectTrigger>
+-          </div>
+-          <SelectPopup align="end" alignItemWithTrigger={false}>
+-            {AGENT_FEEDBACK_MODES.map((mode) => (
+-              <SelectItem key={mode} hideIndicator value={mode}>
+-                {m(AGENT_FEEDBACK_MODE_LABELS[mode])}
+-              </SelectItem>
+-            ))}
+-          </SelectPopup>
+-        </Select>
++        <span className="text-xs font-medium text-muted-foreground">
++          <T>Off</T>
++        </span>
+       }
+@@ -2655,5 +2407,3 @@ export function MaintenanceSettingsPanel() {
+   const updateSettings = useUpdateScopedSettings();
+-  const { scope, environment, connectedEnvironments, configPending } = useSettingsScope();
+-  const environmentId = environment?.environmentId ?? null;
+-  const isEnvironmentScope = scope.environmentIds.length === 1 && environmentId !== null;
++  const { connectedEnvironments, configPending } = useSettingsScope();
+   const hasServerTargets = connectedEnvironments.length > 0;
+@@ -2765,25 +2515,2 @@ export function MaintenanceSettingsPanel() {
+       <StorageCleanupSections />
+-
+-      <SettingsSection id="diagnostics-section" title={gt`Diagnostics`}>
+-        <AgentFeedbackRow />
+-        <SettingsRow
+-          {...setting("diagnostics")}
+-          description={
+-            isEnvironmentScope
+-              ? gt`Inspect processes, resource use, and logs on this environment.`
+-              : gt`Inspect processes, resource use, and logs on one environment at a time.`
+-          }
+-          control={
+-            <Button
+-              render={
+-                <Link to="/settings/diagnostics" search={{ machine: environmentId ?? undefined }} />
+-              }
+-              size="sm"
+-              variant="outline"
+-            >
+-              <T>View diagnostics</T>
+-            </Button>
+-          }
+-        />
+-      </SettingsSection>
+     </SettingsPageContainer>
+@@ -2795,3 +2522,2 @@ export function AboutSettingsPanel() {
+   const gt = useGT();
+-  const messages = useMessages();
+   const primaryPolicy = usePrimaryManagedPolicy();
+@@ -2799,3 +2525,2 @@ export function AboutSettingsPanel() {
+   const primaryEnvironmentId = usePrimaryEnvironmentId();
+-  const telemetryOff = managedTelemetryOffMessage(primaryPolicy, messages);
+   return (
+@@ -2833,3 +2558,2 @@ export function AboutSettingsPanel() {
+         )}
+-        <MobileAppSettingsRow />
+         {primaryEnvironmentId === null ? null : (
+@@ -2837,3 +2561,3 @@ export function AboutSettingsPanel() {
+             {...setting("welcome-page")}
+-            description={gt`See your agents, import projects, and set up your phone.`}
++            description={gt`See your agents and import projects.`}
+             control={
+@@ -2850,2 +2574,33 @@ export function AboutSettingsPanel() {
+         )}
++        <SettingsRow
++          title={gt`Support`}
++          description={gt`Report a problem or ask for help with Relay on GitHub.`}
++          control={
++            <Button
++              render={<a href={SUPPORT_URL} target="_blank" rel="noreferrer noopener" />}
++              size="sm"
++              variant="outline"
++            >
++              <T>Open issues</T>
++            </Button>
++          }
++        />
++      </SettingsSection>
++
++      <SettingsSection id="privacy-diagnostics" title={gt`Privacy & diagnostics`}>
++        <TelemetrySettings />
++        <AgentFeedbackRow />
++        <SettingsRow
++          {...setting("diagnostics")}
++          description={gt`Inspect processes, resource use, and logs, and export a redacted diagnostics report.`}
++          control={
++            <Button
++              render={<Link to="/settings/diagnostics" />}
++              size="sm"
++              variant="outline"
++            >
++              <T>Open diagnostics</T>
++            </Button>
++          }
++        />
+       </SettingsSection>
+@@ -2855,7 +2610,3 @@ export function AboutSettingsPanel() {
+           {...setting("privacy-policy")}
+-          description={
+-            telemetryOff === undefined
+-              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`
+-              : gt`How we handle your data. ${{ telemetryOff }}`
+-          }
++          description={gt`Relay collects no telemetry. It sends no product usage data, error reports, or diagnostics from this app. Data leaves this device only when you export a file or file a report yourself.`}
+           control={
+diff --git a/apps/web/src/components/settings/SettingsScopeSentence.tsx b/apps/web/src/components/settings/SettingsScopeSentence.tsx
+index 358fca9..cb422c8 100644
+--- a/apps/web/src/components/settings/SettingsScopeSentence.tsx
++++ b/apps/web/src/components/settings/SettingsScopeSentence.tsx
+@@ -89,3 +89,4 @@ export function SettingsScopeSentence() {
+   const { environments } = useEnvironments();
+-  if (pathname === "/settings/access") return <AccessScopeSentence />;
++  if (pathname === "/settings/access" || pathname === "/settings/connections")
++    return <AccessScopeSentence />;
+   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
+diff --git a/apps/web/src/components/settings/SettingsSidebarNav.tsx b/apps/web/src/components/settings/SettingsSidebarNav.tsx
+index d43416c..4f207d7 100644
+--- a/apps/web/src/components/settings/SettingsSidebarNav.tsx
++++ b/apps/web/src/components/settings/SettingsSidebarNav.tsx
+@@ -130,3 +130,4 @@ const SETTINGS_SECTION_ICONS: Readonly<
+ const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
+-  "/settings/diagnostics": "/settings/maintenance",
++  "/settings/diagnostics": "/settings/about",
++  "/settings/access": "/settings/connections",
+   "/settings/open-source-licenses": "/settings/about",
+diff --git a/apps/web/src/components/settings/TelemetrySettings.tsx b/apps/web/src/components/settings/TelemetrySettings.tsx
+index 9c4b52f..a2aa993 100644
+--- a/apps/web/src/components/settings/TelemetrySettings.tsx
++++ b/apps/web/src/components/settings/TelemetrySettings.tsx
+@@ -2,43 +2,17 @@ import { useAtomValue } from "@effect/atom-react";
+ import {
+-  fullTelemetryTargets,
+-  reviewedRaises,
+-  initialRaiseSelection,
+-  OFF_CONFIRMATION,
+-  planTelemetryChange,
+-  TIER_DESCRIPTIONS,
+-  TIER_LABELS,
+-  TIERS,
+-  type TelemetryChangeResult,
+-  type TelemetryHost,
+-} from "~/lib/telemetryFleet.logic";
++  isAtomCommandInterrupted,
++  squashAtomCommandFailure,
++} from "@t3tools/client-runtime/state/runtime";
+ import type { TelemetryTier } from "@t3tools/contracts/settings";
+ import { T, useGT, useMessages } from "gt-react";
+-import { useState, useSyncExternalStore } from "react";
++import { useState } from "react";
+ 
+-import { useClientSettingsHydrationStatus } from "~/hooks/useSettings";
+ import { primaryTelemetryLockAtom, telemetryFleet } from "~/lib/telemetryFleet";
+ import { PRIVACY_POLICY_URL } from "../../legalLinks";
+-import {
+-  AlertDialog,
+-  AlertDialogClose,
+-  AlertDialogDescription,
+-  AlertDialogFooter,
+-  AlertDialogHeader,
+-  AlertDialogPopup,
+-  AlertDialogTitle,
+-} from "../ui/alert-dialog";
+-import { Button } from "../ui/button";
+-import { Checkbox } from "../ui/checkbox";
++import { serverEnvironment } from "../../state/server";
++import { usePrimaryEnvironmentId } from "../../state/environments";
++import { useAtomCommand } from "../../state/use-atom-command";
++import { TIERS, TIER_LABELS, type TelemetryHost } from "~/lib/telemetryFleet.logic";
+ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+ import { SettingsRow } from "./settingsLayout";
+-import { useSearchableSetting } from "./settingsSearch";
+-
+-/** This browser's level, or null until its settings load. */
+-function useLocalTelemetryTier(): TelemetryTier | null {
+-  return useSyncExternalStore(
+-    telemetryFleet.subscribeLocalTier,
+-    telemetryFleet.localTier,
+-    () => null,
+-  );
+-}
+ 
+@@ -78,43 +52,4 @@ export function useTelemetryLockedOffMessage(): string | undefined {
+ 
+-function HostList({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> }) {
+-  const m = useMessages();
+-  const note = useHostNote();
+-  return (
+-    <ul className="w-full text-xs">
+-      {hosts.map((host) => (
+-        <li key={host.environmentId} className="flex items-baseline gap-3 py-0.5">
+-          <span className="min-w-0 flex-1 truncate text-foreground">{host.label}</span>
+-          <span className="shrink-0 text-muted-foreground">{note(host)}</span>
+-          <span className="w-14 shrink-0 text-end text-foreground">
+-            {host.status === undefined ? null : m(TIER_LABELS[host.status.effectiveTier])}
+-          </span>
+-        </li>
+-      ))}
+-    </ul>
+-  );
+-}
+-
+-/** The device and host names a change did not reach, for the message under the control. */
+-function useFailedNames() {
+-  const gt = useGT();
+-  return (result: TelemetryChangeResult) => [
+-    ...(result.localSaved ? [] : [gt`this device`]),
+-    ...result.failed.map((host) => host.label),
+-  ];
+-}
+-
+-/**
+- * Confirms a change before it applies: turning telemetry off, a Minimal that sends more, or a
+- * Full that turns on a host that is Off. A host that the change would raise is listed with a
+- * checkbox, and only the checked ones follow it. Mount it while it is open: the checked hosts
+- * are listed when it opened.
+- */
+-function TelemetryChangeDialog({
+-  tier,
+-  onClose,
+-}: {
+-  readonly tier: TelemetryTier;
+-  /** Receives the names the change did not reach, or none when it was cancelled. */
+-  readonly onClose: (failed: ReadonlyArray<string>) => void;
+-}) {
++/** A remote computer keeps its own telemetry setting; Relay only shows or changes it when asked. */
++function RemoteHostRow({ host }: { readonly host: TelemetryHost }) {
+   const gt = useGT();
+@@ -122,27 +57,25 @@ function TelemetryChangeDialog({
+   const note = useHostNote();
+-  const failedNames = useFailedNames();
+-  const local = useLocalTelemetryTier();
+-  const hosts = useAtomValue(telemetryFleet.hostsAtom);
+-  const [selected, setSelected] = useState(() => initialRaiseSelection(tier, local, hosts));
+-  const [saving, setSaving] = useState(false);
++  const setTier = useAtomCommand(serverEnvironment.setTelemetryTier, { reportFailure: false });
++  const [pending, setPending] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++  const tier: TelemetryTier = host.status?.effectiveTier ?? host.choice?.tier ?? "off";
++  const editable = host.state === "editable" && host.status !== undefined;
+ 
+-  const raised = reviewedRaises(tier, hosts);
+-  const plan = planTelemetryChange(tier, hosts, selected);
+-  const applied = [
+-    ...(local === tier && !telemetryFleet.hasUnsavedReduction() ? [] : [gt`this device`]),
+-    ...plan.writes.map(({ host }) => host.label),
+-  ].join(", ");
+-  const unchanged = plan.unchanged
+-    .filter(({ host, reason }) => reason !== "same" && !raised.includes(host))
+-    .map(({ host }) => {
+-      const why = note(host);
+-      return why === null ? host.label : `${host.label} (${why})`;
+-    })
+-    .join(", ");
+-  const confirm = () => {
+-    setSaving(true);
+-    void telemetryFleet
+-      .apply(tier, { selectedRaises: selected })
+-      .then((result) => onClose(failedNames(result)))
+-      .finally(() => setSaving(false));
++  const change = async (next: TelemetryTier) => {
++    if (next === tier || pending) return;
++    setPending(true);
++    setError(null);
++    const result = await setTier({
++      environmentId: host.environmentId,
++      input: { tier: next, ...(next === "off" ? {} : { raise: true }) },
++    });
++    setPending(false);
++    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
++      const failure = squashAtomCommandFailure(result);
++      setError(
++        failure instanceof Error
++          ? (failure.message || gt`Could not change telemetry level.`)
++          : gt`Could not change telemetry level.`,
++      );
++    }
+   };
+@@ -150,56 +83,40 @@ function TelemetryChangeDialog({
+   return (
+-    <AlertDialog open onOpenChange={(open) => (open || saving ? undefined : onClose([]))}>
+-      <AlertDialogPopup>
+-        <AlertDialogHeader>
+-          <AlertDialogTitle>
+-            {tier === "off"
+-              ? gt`Turn telemetry off?`
+-              : gt`Use ${{ level: m(TIER_LABELS[tier]) }} telemetry?`}
+-          </AlertDialogTitle>
+-          <AlertDialogDescription>
+-            {m(tier === "off" ? OFF_CONFIRMATION : TIER_DESCRIPTIONS[tier])}
+-          </AlertDialogDescription>
+-        </AlertDialogHeader>
+-        <div className="flex flex-col gap-3 px-6 pb-4 text-sm">
+-          {raised.length > 0 ? (
+-            <fieldset>
+-              <legend className="pb-1 text-xs text-muted-foreground">
+-                <T>Also send more from</T>
+-              </legend>
+-              {raised.map((host) => (
+-                <label
+-                  key={host.environmentId}
+-                  className="flex cursor-pointer items-center gap-2.5 py-1"
+-                >
+-                  <Checkbox
+-                    checked={selected.has(host.environmentId)}
+-                    disabled={saving}
+-                    onCheckedChange={(checked) => {
+-                      const next = new Set(selected);
+-                      if (checked) next.add(host.environmentId);
+-                      else next.delete(host.environmentId);
+-                      setSelected(next);
+-                    }}
+-                  />
+-                  <span className="min-w-0 flex-1 truncate">{host.label}</span>
+-                  <span className="shrink-0 text-xs text-muted-foreground">{note(host)}</span>
+-                </label>
++    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-0.5">
++      <span className="min-w-0 flex-1 truncate text-foreground">{host.label}</span>
++      {editable ? (
++        <div className="w-28 shrink-0">
++          <Select
++            value={tier}
++            disabled={pending}
++            onValueChange={(value) => {
++              if (value === "off" || value === "minimal" || value === "full") void change(value);
++            }}
++          >
++            <SelectTrigger
++              size="sm"
++              className="w-full min-w-0"
++              aria-label={gt`Telemetry level for ${{ host: host.label }}`}
++            >
++              <SelectValue>{m(TIER_LABELS[tier])}</SelectValue>
++            </SelectTrigger>
++            <SelectPopup align="end" alignItemWithTrigger={false}>
++              {TIERS.map((candidate) => (
++                <SelectItem key={candidate} value={candidate}>
++                  {m(TIER_LABELS[candidate])}
++                </SelectItem>
+               ))}
+-            </fieldset>
+-          ) : null}
+-          <p className="text-xs text-muted-foreground">
+-            {applied === "" ? null : gt`Applies to: ${{ names: applied }}.`}
+-            {unchanged === "" ? null : <> {gt`Not changed: ${{ names: unchanged }}.`}</>}
+-          </p>
++            </SelectPopup>
++          </Select>
+         </div>
+-        <AlertDialogFooter>
+-          <AlertDialogClose disabled={saving} render={<Button variant="outline" />}>
+-            <T>Cancel</T>
+-          </AlertDialogClose>
+-          <Button disabled={saving} onClick={confirm}>
+-            {tier === "off" ? gt`Turn off` : gt`Use ${{ level: m(TIER_LABELS[tier]) }}`}
+-          </Button>
+-        </AlertDialogFooter>
+-      </AlertDialogPopup>
+-    </AlertDialog>
++      ) : (
++        <span className="shrink-0 text-muted-foreground">
++          {note(host) ?? m(TIER_LABELS[tier])}
++        </span>
++      )}
++      {error === null ? null : (
++        <p role="alert" className="w-full text-xs text-destructive">
++          {error}
++        </p>
++      )}
++    </li>
+   );
+@@ -207,44 +124,13 @@ function TelemetryChangeDialog({
+ 
+-/** The telemetry level of this device and the hosts it reaches. */
++/** Privacy and telemetry for this device, plus any remote computers connected to it. */
+ export function TelemetrySettings() {
+   const gt = useGT();
+-  const m = useMessages();
+-  const setting = useSearchableSetting();
+-  const failedNames = useFailedNames();
+-  const loaded = useLocalTelemetryTier();
+-  // Settings that cannot be read send nothing. The control shows Off and stays usable, so the
+-  // user can still lower their hosts.
+-  const unreadable = useClientSettingsHydrationStatus() === "failed";
+-  // A lock on this device's own computer decides the level here. The control shows it and
+-  // cannot change it.
+-  const lock = useAtomValue(primaryTelemetryLockAtom);
+-  const note = useHostNote();
+-  const tier = lock?.status.effectiveTier ?? loaded ?? (unreadable ? "off" : null);
++  const primaryEnvironmentId = usePrimaryEnvironmentId();
+   const hosts = useAtomValue(telemetryFleet.hostsAtom);
+-  const [confirming, setConfirming] = useState<TelemetryTier | null>(null);
+-  const [failed, setFailed] = useState<ReadonlyArray<string>>([]);
+-
+-  const choose = (next: TelemetryTier) => {
+-    setFailed([]);
+-    const step = telemetryFleet.changeStep(next);
+-    if (step === "confirm_off" || step === "review") setConfirming(next);
+-    else if (step === "apply") {
+-      void telemetryFleet
+-        .apply(next, {
+-          selectedRaises: new Set(fullTelemetryTargets(hosts).map((host) => host.environmentId)),
+-        })
+-        .then((result) => setFailed(failedNames(result)));
+-    }
+-  };
+-  // Only the computers that are not at this device's level need a line.
+-  const differing = hosts.filter(
+-    (host) =>
+-      host.status !== undefined &&
+-      // A paused computer sends nothing yet, so it is listed also at this level.
+-      (host.status.effectiveTier !== tier || host.status.paused === true),
+-  );
+-  // The menu cannot pick the level it shows, so this applies it again: to a computer that still
+-  // differs, or to this device after a save that failed.
+-  const canApplyAgain =
+-    lock === null && tier !== null && telemetryFleet.changeStep(tier) !== "none";
++  const localLock = useAtomValue(primaryTelemetryLockAtom);
++  const note = useHostNote();
++  const remoteHosts =
++    primaryEnvironmentId === null
++      ? hosts
++      : hosts.filter((host) => host.environmentId !== primaryEnvironmentId);
+ 
+@@ -252,10 +138,10 @@ export function TelemetrySettings() {
+     <SettingsRow
+-      {...setting("telemetry")}
++      title={gt`Telemetry`}
+       description={
+         <>
+-          {lock !== null
+-            ? `${note(lock)}.`
+-            : tier === null
+-              ? gt`Loading…`
+-              : m(TIER_DESCRIPTIONS[tier])}{" "}
++          <T>
++            Telemetry is off on this device. Relay sends no product usage data, error reports, or
++            diagnostics from this app. Nothing leaves this device unless you export a file or open
++            a report yourself.
++          </T>{" "}
+           <a
+@@ -266,3 +152,3 @@ export function TelemetrySettings() {
+           >
+-            <T>Learn more</T>
++            <T>Privacy</T>
+           </a>
+@@ -271,48 +157,26 @@ export function TelemetrySettings() {
+       control={
+-        <div className="w-full sm:w-40">
+-          <Select
+-            value={tier}
+-            disabled={tier === null || lock !== null}
+-            onValueChange={(next) => {
+-              const chosen = TIERS.find((candidate) => candidate === next);
+-              if (chosen !== undefined) choose(chosen);
+-            }}
+-          >
+-            <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Telemetry level`}>
+-              <SelectValue>{tier === null ? null : m(TIER_LABELS[tier])}</SelectValue>
+-            </SelectTrigger>
+-            <SelectPopup align="end" alignItemWithTrigger={false}>
+-              {TIERS.map((candidate) => (
+-                <SelectItem key={candidate} value={candidate}>
+-                  {m(TIER_LABELS[candidate])}
+-                </SelectItem>
+-              ))}
+-            </SelectPopup>
+-          </Select>
+-        </div>
++        <span className="text-xs font-medium text-muted-foreground">
++          <T>Off</T>
++        </span>
+       }
+     >
+-      {failed.length > 0 || differing.length > 0 || canApplyAgain ? (
+-        <div className="flex flex-col items-start gap-1 pb-2">
+-          {failed.length > 0 ? (
+-            <p role="alert" className="text-xs text-destructive">
+-              {gt`Not changed: ${{ names: failed.join(", ") }}.`}
+-            </p>
+-          ) : null}
+-          {differing.length > 0 ? <HostList hosts={differing} /> : null}
+-          {canApplyAgain ? (
+-            <Button variant="outline" size="xs" onClick={() => choose(tier)}>
+-              <T>Apply everywhere</T>
+-            </Button>
+-          ) : null}
+-        </div>
++      {localLock !== null && note(localLock) !== null ? (
++        <p className="pb-2 text-xs text-muted-foreground">
++          {gt`This computer is locked off: ${{ reason: note(localLock) }}.`}
++        </p>
+       ) : null}
+-      {confirming === null ? null : (
+-        <TelemetryChangeDialog
+-          tier={confirming}
+-          onClose={(names) => {
+-            setConfirming(null);
+-            setFailed(names);
+-          }}
+-        />
++      {remoteHosts.length === 0 ? null : (
++        <div className="flex flex-col gap-1.5 pb-2">
++          <p className="text-xs text-muted-foreground">
++            <T>
++              Other computers keep their own telemetry levels. Relay leaves them unchanged unless
++              you choose a level here.
++            </T>
++          </p>
++          <ul className="flex w-full flex-col">
++            {remoteHosts.map((host) => (
++              <RemoteHostRow key={host.environmentId} host={host} />
++            ))}
++          </ul>
++        </div>
+       )}
+diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
+index 771a9da..c60c10e 100644
+--- a/apps/web/src/components/settings/settingsSearch.ts
++++ b/apps/web/src/components/settings/settingsSearch.ts
+@@ -84,2 +84,4 @@ export interface SettingsSearchItem {
+   readonly requiresThreadAutoSettlement?: boolean;
++  /** Keeps the title lookup for a row while leaving the row out of search results. */
++  readonly hiddenFromSearch?: boolean;
+ }
+@@ -117,3 +119,3 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
+   "/settings/browser": msg("Browser"),
+-  "/settings/devices": msg("Devices"),
++  "/settings/devices": msg("Mobile devices"),
+   "/settings/scheduled-tasks": msg("Scheduled tasks"),
+@@ -123,3 +125,3 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
+   "/settings/connections": msg("Machines"),
+-  "/settings/access": msg("Sharing & access"),
++  "/settings/access": msg("Machines"),
+   "/settings/secrets": msg("Secrets"),
+@@ -138,3 +140,2 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> =
+   "/settings/source-control": msg({ context: "settings navigation item" })`Source control & issues`,
+-  "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,
+ };
+@@ -179,3 +180,3 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+     heading: msg("Connections"),
+-    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],
++    paths: ["/settings/connections", "/settings/secrets"],
+   },
+@@ -647,2 +648,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     scope: "environment-defaults",
++    cloudOnly: true,
+     searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
+@@ -842,6 +844,4 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Keep running in tray"),
+-    to: "/settings/labs",
+-    searchTerms: [
+-      msg("beta system tray background close window minimize hide server agents remote"),
+-    ],
++    to: "/settings/connections",
++    searchTerms: [msg("system tray background desktop close window minimize hide server agents")],
+     desktopOnly: true,
+@@ -902,9 +902,2 @@ const SETTINGS_SEARCH_ITEMS = [
+   },
+-  {
+-    id: "host-request-notifications",
+-    title: msg("T3 Connect join requests"),
+-    to: "/settings/general",
+-    desktopOnly: true,
+-    searchTerms: [msg("Notifications"), msg("Add machine")],
+-  },
+   {
+@@ -919,2 +912,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     to: "/settings/general",
++    hiddenFromSearch: true,
+     searchTerms: [
+@@ -1194,7 +1188,11 @@ const SETTINGS_SEARCH_ITEMS = [
+   {
+-    id: "update-track",
+-    title: msg("Update track"),
++    id: "privacy-diagnostics",
++    title: msg("Privacy & diagnostics"),
+     to: "/settings/about",
+-    searchTerms: [msg("release channel stable latest nightly prerelease")],
+-    releaseChannelOnly: true,
++    searchTerms: [
++      msg("Privacy policy"),
++      msg(
++        "privacy telemetry analytics usage data tracking opt out diagnostics logs traces processes failures resource monitor",
++      ),
++    ],
+   },
+@@ -1202,13 +1200,7 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "cli-command",
+-    title: msg("t3 command"),
++    title: msg("Upstream CLI"),
+     to: "/settings/about",
+-    searchTerms: [msg("cli terminal shell path install command line")],
++    searchTerms: [msg("upstream t3 cli terminal shell path install command line")],
+     desktopOnly: true,
+   },
+-  {
+-    id: "mobile-app",
+-    title: msg("Mobile app"),
+-    to: "/settings/about",
+-    searchTerms: [msg("phone tablet iPhone iPad iOS Android App Store Google Play QR")],
+-  },
+   {
+@@ -1237,3 +1229,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Diagnostics"),
+-    to: "/settings/maintenance",
++    to: "/settings/about",
+     searchTerms: [
+@@ -1258,2 +1250,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     to: "/settings/maintenance",
++    hiddenFromSearch: true,
+     scope: "environment-defaults",
+@@ -1652,3 +1645,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Clients on every environment"),
+-    to: "/settings/access",
++    to: "/settings/connections",
+     searchTerms: [msg("devices browsers sessions access revoke last connected everywhere")],
+@@ -1658,3 +1651,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Environment icon"),
+-    to: "/settings/access",
++    to: "/settings/connections",
+     targetId: "connections-environment",
+@@ -1672,3 +1665,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Network access"),
+-    to: "/settings/access",
++    to: "/settings/connections",
+     targetId: "connections-environment",
+@@ -1680,3 +1673,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Tailscale HTTPS"),
+-    to: "/settings/access",
++    to: "/settings/connections",
+     targetId: "connections-environment",
+@@ -1689,3 +1682,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("WSL backend"),
+-    to: "/settings/access",
++    to: "/settings/connections",
+     searchTerms: [
+@@ -1704,3 +1697,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("T3 Connect"),
+-    to: "/settings/access",
++    to: "/settings/connections",
+     targetId: "access-settings",
+@@ -1714,3 +1707,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("MCP URL"),
+-    to: "/settings/access",
++    to: "/settings/connections",
+     targetId: "connections-environment",
+@@ -1721,3 +1714,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Require approval for new devices"),
+-    to: "/settings/access",
++    to: "/settings/connections",
+     targetId: "access-settings",
+@@ -1733,3 +1726,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Hold webhooks while offline"),
+-    to: "/settings/access",
++    to: "/settings/connections",
+     targetId: "access-settings",
+@@ -1743,3 +1736,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Publish agent activity"),
+-    to: "/settings/access",
++    to: "/settings/connections",
+     targetId: "access-settings",
+@@ -1751,3 +1744,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Preview tunnel"),
+-    to: "/settings/access",
++    to: "/settings/connections",
+     targetId: "access-settings",
+@@ -1760,3 +1753,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("This machine"),
+-    to: "/settings/access",
++    to: "/settings/connections",
+     searchTerms: [
+@@ -1777,5 +1770,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "remote-environments",
+-    title: msg("Machines"),
++    title: msg("Environments"),
+     to: "/settings/connections",
+-    searchTerms: [msg("environments health machines add pair backend host code ssh config agent tunnel saved t3 connect")],
++    searchTerms: [msg("machines environments health add pair backend host code ssh config agent tunnel saved t3 connect")],
+   },
+@@ -1975,2 +1968,3 @@ export function filterAvailableSettingsSearchItems(
+     (item) =>
++      !item.hiddenFromSearch &&
+       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
+@@ -2001,2 +1995,3 @@ export function settingsForThisPlatform(
+     (item) =>
++      !item.hiddenFromSearch &&
+       (isElectron || item.desktopOnly !== true) &&
+@@ -2025,5 +2020,4 @@ export function searchSettings(
+ 
+-  return settingsForThisPlatform(items)
+-    .flatMap((item, index) => {
+-      const title = normalizeSearchText(mSource(item.title));
++  return settingsForThisPlatform(items).flatMap((item, index) => {
++    const title = normalizeSearchText(mSource(item.title));
+       // The title as displayed, so search also works in the active language.
+@@ -2037,2 +2031,5 @@ export function searchSettings(
+         normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
++        ...(item.to === "/settings/connections" || item.to === "/settings/access"
++          ? ["sharing access"]
++          : []),
+         normalizeSearchText(displayedNavLabel),
+diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
+index f46d659..ce5287b 100644
+--- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
++++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
+@@ -3,4 +3,4 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
++import { DESKTOP_DOWNLOAD_URL } from "../../branding";
+ import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
+-import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
+ import * as Schema from "effect/Schema";
+@@ -241,9 +241,3 @@ export async function confirmAndInstallLocalUpdate(
+ 
+-function ManualUpdateNotice({
+-  version,
+-  channel,
+-}: {
+-  version: string;
+-  channel: DesktopUpdateState["channel"];
+-}) {
++function ManualUpdateNotice({ version }: { version: string }) {
+   const gt = useGT();
+@@ -276,3 +270,3 @@ function ManualUpdateNotice({
+               size="sm"
+-              onClick={() => void ensureLocalApi().shell.openExternal(desktopDownloadPage(channel))}
++              onClick={() => void ensureLocalApi().shell.openExternal(DESKTOP_DOWNLOAD_URL)}
+             >
+@@ -728,3 +722,3 @@ function SidebarUpdateControl() {
+       {manualVersion && state && !run ? (
+-        <ManualUpdateNotice version={manualVersion} channel={state.channel} />
++        <ManualUpdateNotice version={manualVersion} />
+       ) : null}
+diff --git a/apps/web/src/legalLinks.ts b/apps/web/src/legalLinks.ts
+index 2c42b81..8268072 100644
+--- a/apps/web/src/legalLinks.ts
++++ b/apps/web/src/legalLinks.ts
+@@ -1 +1,6 @@
+-export const PRIVACY_POLICY_URL = "https://t3.codes/privacy-policy";
++export const RELAY_REPOSITORY_URL = "https://github.com/oeirughrepuiohg/relay";
++export const RELAY_RELEASES_URL = `${RELAY_REPOSITORY_URL}/releases`;
++export const RELAY_ISSUES_URL = `${RELAY_REPOSITORY_URL}/issues`;
++export const RELAY_NEW_ISSUE_URL = `${RELAY_ISSUES_URL}/new`;
++export const PRIVACY_POLICY_URL = `${RELAY_REPOSITORY_URL}#privacy`;
++export const SUPPORT_URL = RELAY_ISSUES_URL;
+diff --git a/apps/web/src/lib/bootError.ts b/apps/web/src/lib/bootError.ts
+index 8a56640..948cb2e 100644
+--- a/apps/web/src/lib/bootError.ts
++++ b/apps/web/src/lib/bootError.ts
+@@ -2,5 +2,6 @@ import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
+ 
++import { RELAY_NEW_ISSUE_URL, RELAY_RELEASES_URL } from "../legalLinks";
++
+ const FALLBACK_TRIAGE_COMMAND = "npx t3 triage";
+-const DOWNLOAD_URL = "https://t3.codes/download";
+-const ISSUE_URL = "https://github.com/pingdotgg/t3code/issues/new";
++const ISSUE_URL = RELAY_NEW_ISSUE_URL;
+ const LAST_FAILURE_KEY = "t3code:boot-failed-at";
+@@ -356,3 +357,2 @@ export function showBootError(error: unknown) {
+   const issue = new URL(ISSUE_URL);
+-  issue.searchParams.set("template", "bug_report.yml");
+   issue.searchParams.set("title", "T3 Code failed to start");
+@@ -363,3 +363,2 @@ export function showBootError(error: unknown) {
+     element("a", { href, textContent, target: "_blank", rel: "noreferrer" });
+-  const nightly = environment.channel === "nightly";
+ 
+@@ -367,12 +366,3 @@ export function showBootError(error: unknown) {
+     element("summary", { textContent: "More options if it keeps failing" }),
+-    ...(bridge
+-      ? [
+-          link(
+-            nightly ? `${DOWNLOAD_URL}?channel=nightly` : DOWNLOAD_URL,
+-            nightly
+-              ? "Download and reinstall the latest nightly build"
+-              : "Download and reinstall T3 Code",
+-          ),
+-        ]
+-      : []),
++    ...(bridge ? [link(RELAY_RELEASES_URL, "Download and reinstall T3 Code")] : []),
+     element("div", {}, [
+diff --git a/apps/web/src/lib/clientErrorReporting.ts b/apps/web/src/lib/clientErrorReporting.ts
+index 35893a0..ec532ff 100644
+--- a/apps/web/src/lib/clientErrorReporting.ts
++++ b/apps/web/src/lib/clientErrorReporting.ts
+@@ -4,2 +4,3 @@ import { extractAppStackFrames, scrubErrorTag } from "@t3tools/shared/telemetryS
+ 
++import { IS_RELAY_BUILD } from "~/branding";
+ import { getClientTelemetryTier } from "~/cloud/publicConfig";
+@@ -30,3 +31,3 @@ export function describeClientError(error: unknown) {
+ export function reportClientError(source: ClientErrorSource, error: unknown): void {
+-  if (getClientTelemetryTier() !== "full") return;
++  if (IS_RELAY_BUILD || getClientTelemetryTier() !== "full") return;
+   const environmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+diff --git a/apps/web/src/lib/telemetryFleet.ts b/apps/web/src/lib/telemetryFleet.ts
+index bf11da7..0f57873 100644
+--- a/apps/web/src/lib/telemetryFleet.ts
++++ b/apps/web/src/lib/telemetryFleet.ts
+@@ -10,2 +10,3 @@ import * as Atom from "effect/reactivity/Atom";
+ 
++import { IS_RELAY_BUILD } from "~/branding";
+ import { setClientLabsReader, setClientTelemetryTier } from "~/cloud/publicConfig";
+@@ -27,2 +28,3 @@ import {
+   type LocalTelemetryChoice,
++  type TelemetryFleet,
+   type TelemetryHost,
+@@ -112,19 +114,35 @@ const applyDeviceTier = () => {
+ 
+-export const telemetryFleet = createTelemetryFleet({
+-  registry: appAtomRegistry,
++const relayTelemetryFleet: TelemetryFleet = {
+   hostsAtom,
+-  writeHost: telemetryHostWriter(appAtomRegistry, serverEnvironment.setTelemetryTier),
+-  readLocal: readLocalTelemetryChoice,
+-  subscribeLocal: subscribeLocalTelemetryChoice,
+-  saveLocal: ({ tier, updatedAt }) =>
+-    persistClientSettingsUpdate((current) => ({
+-      ...current,
+-      telemetryTier: tier,
+-      telemetryTierUpdatedAt: updatedAt,
+-    })).then(() => true),
+-  applyLocalEffects: (tier) => {
+-    chosenTier = tier;
+-    applyDeviceTier();
+-  },
+-});
++  apply: async (tier) => ({
++    plan: { tier, writes: [], unchanged: [] },
++    localSaved: false,
++    failed: [],
++  }),
++  localTier: () => "off",
++  subscribeLocalTier: () => () => {},
++  hasUnsavedReduction: () => false,
++  changeStep: () => "none",
++  start: () => () => {},
++};
++
++export const telemetryFleet: TelemetryFleet = IS_RELAY_BUILD
++  ? relayTelemetryFleet
++  : createTelemetryFleet({
++      registry: appAtomRegistry,
++      hostsAtom,
++      writeHost: telemetryHostWriter(appAtomRegistry, serverEnvironment.setTelemetryTier),
++      readLocal: readLocalTelemetryChoice,
++      subscribeLocal: subscribeLocalTelemetryChoice,
++      saveLocal: ({ tier, updatedAt }) =>
++        persistClientSettingsUpdate((current) => ({
++          ...current,
++          telemetryTier: tier,
++          telemetryTierUpdatedAt: updatedAt,
++        })).then(() => true),
++      applyLocalEffects: (tier) => {
++        chosenTier = tier;
++        applyDeviceTier();
++      },
++    });
+ 
+@@ -132,2 +150,6 @@ export const telemetryFleet = createTelemetryFleet({
+ export function startTelemetry(): () => void {
++  if (IS_RELAY_BUILD) {
++    setClientTelemetryTier("off");
++    return () => {};
++  }
+   const stops = [
+diff --git a/apps/web/src/onboarding/welcomePage.logic.ts b/apps/web/src/onboarding/welcomePage.logic.ts
+index ad34558..12e8c9f 100644
+--- a/apps/web/src/onboarding/welcomePage.logic.ts
++++ b/apps/web/src/onboarding/welcomePage.logic.ts
+@@ -1,5 +1 @@
+-import {
+-  managedCapabilityDenial,
+-  type ManagedPolicySummary,
+-} from "@t3tools/contracts/managedPolicy";
+ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+@@ -126,21 +122 @@ export function isBrokenVersion(provider: ServerProvider) {
+ }
+-
+-/**
+- * The phone joins by signing in to T3 Connect, which shares the primary computer. Another
+- * computer, a build without T3 Connect, or a policy that turns it off gets no Phone section.
+- */
+-export function welcomeOffersPhone(input: {
+-  readonly isPrimary: boolean;
+-  readonly cloud: boolean;
+-  // Relay read and write access, which sharing this computer through T3 Connect needs.
+-  readonly canShare: boolean;
+-  readonly policy: ManagedPolicySummary | undefined;
+-}) {
+-  return (
+-    input.isPrimary &&
+-    input.cloud &&
+-    input.canShare &&
+-    managedCapabilityDenial(input.policy, "remoteClients") === undefined &&
+-    managedCapabilityDenial(input.policy, "connect") === undefined
+-  );
+-}
+diff --git a/packages/shared/src/otelEnvironment.ts b/packages/shared/src/otelEnvironment.ts
+index 70ff633..3acf9ba 100644
+--- a/packages/shared/src/otelEnvironment.ts
++++ b/packages/shared/src/otelEnvironment.ts
+@@ -17,2 +17,21 @@ import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "./observ
+ 
++/** Marker passed from the Relay desktop app to its bundled local servers. */
++export const RELAY_RUNTIME_ENV = "T3CODE_RELAY";
++
++/** The branded product name Relay uses in place of T3 Code. */
++export const RELAY_APP_NAME = "Relay";
++
++const RELAY_TRUE_VALUES = new Set(["true", "yes", "on", "1", "y"]);
++
++export function isRelayRuntimeEnvironment(
++  env: Readonly<Record<string, string | undefined>>,
++): boolean {
++  const value = env[RELAY_RUNTIME_ENV]?.trim().toLowerCase();
++  return value !== undefined && RELAY_TRUE_VALUES.has(value);
++}
++
++export function isRelayAppName(value: string | null | undefined): boolean {
++  return value?.trim() === RELAY_APP_NAME;
++}
++
+ type OtlpSignalName = "TRACES" | "METRICS" | "LOGS";
+@@ -351,5 +370,6 @@ const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
+ /**
+- * The tier a host runs at and what locks it. Precedence: managed policy, `DO_NOT_TRACK`,
+- * `T3CODE_TELEMETRY_ENABLED=false`, `T3CODE_TELEMETRY_TIER`, `T3CODE_TELEMETRY_ENABLED=true`,
+- * CI detection, then the saved choice. An opt-out always wins over an opt-in.
++ * The tier a host runs at and what locks it. Precedence: managed policy, Relay builds,
++ * `DO_NOT_TRACK`, `T3CODE_TELEMETRY_ENABLED=false`, `T3CODE_TELEMETRY_TIER`,
++ * `T3CODE_TELEMETRY_ENABLED=true`, CI detection, then the saved choice. An opt-out always wins
++ * over an opt-in.
+  */
+@@ -361,2 +381,4 @@ export function resolveTelemetryStatus(input: {
+   readonly deniedByPolicy?: string | undefined;
++  /** True when the current app is Relay; automatic T3 telemetry is always off then. */
++  readonly relay?: boolean | undefined;
+ }): ServerTelemetryStatus {
+@@ -378,2 +400,5 @@ export function resolveTelemetryStatus(input: {
+   }
++  if (input.relay === true || isRelayRuntimeEnvironment(input.env)) {
++    return locked("off", "Relay");
++  }
+   if (T3CODE_TRUE.includes(read("DO_NOT_TRACK"))) return locked("off", "DO_NOT_TRACK");

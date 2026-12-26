@@ -57,5 +57,6 @@ if has_release:
     print(f"- [Relay changes](https://github.com/oeirughrepuiohg/relay/compare/{previous}...{tag})")
 if old_pin and pin != old_pin:
     print(f"- [All upstream changes]({upstream}/compare/{old_pin}...{pin})")
-print(f"- [T3 Code release notes]({upstream}/releases/tag/{tag})")
+if pin != old_pin:
+    print(f"- [T3 Code release notes]({upstream}/releases/tag/{tag})")
 print("\n</details>\n\nRelay is an unofficial fork of T3 Code. The macOS build is ad-hoc signed and not notarized.")
