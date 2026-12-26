@@ -10,6 +10,13 @@ Unofficial desktop fork of [T3 Code](https://github.com/pingdotgg/t3code). Indep
 
 Relay adds expandable edit cards, checkpoint previews, activity details and sidebar change counts. The source is distributed as a patch against the exact upstream Git commit in `upstream`. The desktop workflow checks out that source, applies `relay.patch`, runs `brand.py` and builds Electron packages from source. See the workflow for build commands and tool versions.
 
-[Download nightly builds](https://github.com/oeirughrepuiohg/relay/releases) for Linux x86-64 and macOS Apple Silicon. Linux uses an AppImage. Keep it writable and select the nightly channel. The Mac build is ad-hoc signed without Apple notarization. Install updates manually. Existing upstream configuration and protocol names may be shared. Quit other desktop instances before starting Relay.
+## Downloads
+
+Relay can be built from source for the same desktop platforms as [T3 Code](https://github.com/pingdotgg/t3code). See [nightly releases](https://github.com/oeirughrepuiohg/relay/releases) for the prebuilt packages currently available.
+
+Quit other desktop instances before starting Relay. They may share settings and URL handlers.
+
+- **AppImage** — Keep the file writable and select the nightly update channel.
+- **macOS** — The current build is ad-hoc signed and hasn’t been notarized by Apple. Install updates manually.
 
 The source is MIT licensed. See LICENSE for upstream attribution.
