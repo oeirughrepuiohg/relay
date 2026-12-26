@@ -1,0 +1,85 @@
+--- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
++++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+@@ -12,4 +12,5 @@
+ import { installNotificationBadge } from "./methods/notificationBadge.ts";
+ import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
++import { relayMachines } from "./methods/relayMachines.ts";
+ import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
+ import {
+@@ -138,4 +139,5 @@
+   yield* ipc.handle(getClientSettings);
+   yield* ipc.handle(setClientSettings);
++  yield* ipc.handle(relayMachines);
+   yield* ipc.handle(getConnectionCatalog);
+   yield* ipc.handle(getSnapShotState);
+--- a/apps/desktop/src/preload.ts
++++ b/apps/desktop/src/preload.ts
+@@ -108,4 +108,8 @@
+ // Toggling this setting relaunches the app; cache per window to avoid repeated sync IPC.
+ let cachedLocalEnvironmentEnabled: boolean | undefined;
++
++contextBridge.exposeInMainWorld("relayMachines", {
++  snapshot: () => ipcRenderer.invoke("relay:machines"),
++});
+ 
+ contextBridge.exposeInMainWorld("desktopBridge", {
+--- a/apps/web/src/components/sidebar/SidebarChrome.tsx
++++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
+@@ -48,4 +48,5 @@
+ import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
+ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
++import { Investigate, RelayMachines } from "./RelayMachines";
+ import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
+ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
+@@ -363,5 +364,7 @@
+       )}
+       <SidebarThreadUndoNotice />
+-      <SidebarHostPressureWarning />
++      <SidebarHostPressureWarning action={(entry) => (
++        <Investigate machine={entry.label} issue={entry.kinds.join(", ") + " pressure"} environmentId={entry.environmentId} details={entry.kinds} />
++      )} />
+       <SidebarUpdatePill />
+     </SidebarMenu>
+@@ -378,4 +381,5 @@
+       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
+       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
++        {isElectron && <RelayMachines />}
+         <SidebarProviderUpdatePill />
+         <SidebarUpdateArchitectureWarning />
+--- a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
++++ b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
+@@ -51,5 +51,7 @@
+ const DISMISSALS_KEY = "t3code:host-pressure-dismissals";
+ 
+-export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
++type PressureAction = { action?: ((entry: Strained) => React.ReactNode) | undefined };
++
++export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning({ action }: PressureAction) {
+   const m = useMessages();
+   const dismissLabelId = useId();
+@@ -104,5 +106,5 @@
+         <PopoverPopup side="top" align="end" padding="compact" width="md">
+           {only === null ? (
+-            <MachinesDetails strained={strained} />
++            <MachinesDetails strained={strained} action={action} />
+           ) : (
+             <>
+@@ -113,4 +115,5 @@
+               />
+               <AgentList environmentId={only.environmentId} pressure={only.pressure} />
++              {action?.(only)}
+             </>
+           )}
+@@ -171,5 +174,5 @@
+ 
+ /** Each problem is explained once; each machine then lists its own problems and agents. */
+-function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) {
++function MachinesDetails(props: PressureAction & { readonly strained: ReadonlyArray<Strained> }) {
+   const m = useMessages();
+   const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
+@@ -195,4 +198,5 @@
+           ) : null}
+           <AgentList environmentId={entry.environmentId} pressure={entry.pressure} />
++          {props.action?.(entry)}
+         </section>
+       ))}
