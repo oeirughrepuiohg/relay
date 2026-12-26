@@ -25,14 +25,18 @@ The source is MIT licensed. See LICENSE for upstream attribution.
 
 ## Machines
 
-Relay can display health reports from a Hostbook-compatible MCP service. To enable it, create `~/.config/relay/machines.json` with a trusted service URL. Keep this file private and outside the repository.
+Relay Machines runs on an always-on tailnet host. It collects health reports and keeps the registry, notes and alert history available when every desktop is closed. To connect a desktop, create `~/.config/relay/machines.json` with a trusted service URL. Keep this file private and outside the repository.
 
 ```json
-{"url":"https://monitor.example.org/mcp"}
+{"url":"http://monitor:8765/machines"}
 ```
 
-The desktop app reads machine status, alerts and health once a minute while visible. The report age shows when the machine last checked in. Active thread counts come from connected environments with matching hostnames. The service must be reachable without interactive sign-in.
+The Relay status icon shows machine counts and alerts. Closing the last window leaves Relay in the status area. Use **Open Relay** to return or **Quit Relay** to stop the desktop client. The menu refreshes every minute. The report age shows when the machine last checked in. Active thread counts come from connected environments with matching hostnames. The service must be reachable without interactive sign-in.
 
 **Investigate** starts a new supervised thread with the selected alert and relevant machine readings. It uses the default scratch workspace and model selection, asks for read-only diagnosis and requests approval-required mode. Opening Machines alone never starts a thread. Existing sidebar resource warnings also offer Investigate without requiring a monitoring service.
 
-Monitoring, reports and notifications continue independently of the desktop app. Remove the configuration file to disconnect the feed.
+### Run the service
+
+On the Linux host, open `machines/service`, set `TS_IP` to its Tailscale IPv4 address in a private `.env` and run `docker compose up -d --build`. Set `NTFY_URL` there if you use ntfy. Data lives in `/srv/relay-machines`. The service uses the local Tailscale socket to check caller identity and defaults to the owner's devices. Keep the endpoint on the tailnet.
+
+Schedule `python3 report.py --hub http://monitor:8765` on each monitored machine every five minutes, replacing `monitor` with the host name. Add `--full` hourly for inventory. Agents connect through `/mcp`. The desktop only needs `/machines`.

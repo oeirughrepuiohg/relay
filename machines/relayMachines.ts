@@ -8,6 +8,6 @@ export const relayMachines = DesktopIpc.makeIpcMethod({
   payload: Schema.Void,
   result: Schema.String,
   handler: Effect.fn("desktop.ipc.machines")(function* () {
-    return yield* Effect.promise(machineSnapshot);
+    return JSON.stringify(yield* Effect.promise(machineSnapshot));
   }),
 });

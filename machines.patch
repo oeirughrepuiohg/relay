@@ -83,3 +83,38 @@
 +          {props.action?.(entry)}
          </section>
        ))}
+--- a/apps/desktop/src/app/DesktopApp.ts
++++ b/apps/desktop/src/app/DesktopApp.ts
+@@ -16,4 +16,6 @@
+ import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
+ import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
++import { existsSync } from "node:fs";
++import { startMachineTray } from "./machineTray.ts";
+ import * as DesktopAppActivation from "./DesktopAppActivation.ts";
+ import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
+@@ -480,4 +482,10 @@
+   // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.
+   yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
++  const icon = environment.resolveResourcePathCandidates("icon.png").find(path => existsSync(path));
++  if (icon) {
++    const main = yield* DesktopWindow.DesktopWindow;
++    const stopTray = startMachineTray(icon, () => Effect.runFork(main.activate));
++    yield* Effect.addFinalizer(() => Effect.sync(stopTray));
++  }
+   yield* bootstrap(backendStarted).pipe(
+     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
+--- a/apps/desktop/src/app/DesktopLifecycle.ts
++++ b/apps/desktop/src/app/DesktopLifecycle.ts
+@@ -20,4 +20,5 @@
+ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
+ import * as ElectronTheme from "../electron/ElectronTheme.ts";
++import { hasMachineTray } from "./machineTray.ts";
+ import * as ElectronWindow from "../electron/ElectronWindow.ts";
+ import * as DesktopState from "./DesktopState.ts";
+@@ -324,5 +325,5 @@
+           const app = yield* ElectronApp.ElectronApp;
+           const state = yield* DesktopState.DesktopState;
+-          if (environment.platform !== "darwin" && !(yield* Ref.get(state.quitting))) {
++          if (environment.platform !== "darwin" && !hasMachineTray() && !(yield* Ref.get(state.quitting))) {
+             yield* app.quit;
+           }

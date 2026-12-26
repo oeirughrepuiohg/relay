@@ -1,0 +1,15 @@
+services:
+  machines:
+    build: { context: ., network: host }
+    image: local/relay-machines
+    container_name: relay-machines
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      HUB_HOST: ${TS_IP:?provide the Tailscale IP}
+      NTFY_URL: ${NTFY_URL:-}
+    volumes:
+      - /srv/relay-machines:/data
+      - /var/run/tailscale:/var/run/tailscale
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"

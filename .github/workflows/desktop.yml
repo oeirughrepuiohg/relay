@@ -34,6 +34,7 @@ jobs:
           git checkout --detach FETCH_HEAD
           git apply overlay/relay.patch overlay/mac-update.patch overlay/machines.patch
           cp overlay/machines/{machineFeed,relayMachines}.ts apps/desktop/src/ipc/methods/
+          cp overlay/machines/machineTray.ts apps/desktop/src/app/
           cp overlay/machines/RelayMachines.tsx apps/web/src/components/sidebar/
           cp overlay/relayMac.ts apps/desktop/src/updates/
           python3 overlay/brand.py
