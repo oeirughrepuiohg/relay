@@ -1,0 +1,96 @@
+name: Relay desktop
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux
+            arch: x64
+            target: AppImage
+          - runner: macos-15
+            platform: mac
+            arch: arm64
+            target: zip
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: overlay
+          persist-credentials: false
+      - name: Prepare pinned source
+        run: |
+          git init
+          git remote add origin https://github.com/pingdotgg/t3code.git
+          git fetch --no-tags --depth=1 origin "$(cat overlay/upstream)"
+          git checkout --detach FETCH_HEAD
+          git apply overlay/relay.patch
+          python3 overlay/brand.py
+          echo "APP_VERSION=$(cat overlay/version)" >> "$GITHUB_ENV"
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick patchelf
+      - run: vp install --frozen-lockfile
+      - name: Compile and package desktop
+        env:
+          T3CODE_DESKTOP_UPDATE_REPOSITORY: oeirughrepuiohg/relay
+          VITE_RELEASE_CHANNEL: nightly
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          vp run dist:desktop:artifact --platform ${{ matrix.platform }} --arch ${{ matrix.arch }} --target ${{ matrix.target }} --build-version "$APP_VERSION" --output-dir "$PWD/out" --verbose
+          ls -lh out
+      - if: runner.os == 'macOS'
+        run: |
+          ditto -x -k out/*.zip "$RUNNER_TEMP/check"
+          app=$(find "$RUNNER_TEMP/check" -maxdepth 1 -name '*.app' -print -quit)
+          codesign --verify --deep --strict "$app"
+          lipo -verify_arch arm64 "$app/Contents/MacOS/$(defaults read "$app/Contents/Info" CFBundleExecutable)"
+      - if: runner.os == 'Linux'
+        run: |
+          test -s out/nightly-linux.yml
+          out/*.AppImage --appimage-extract resources/app-update.yml
+          grep -Fx 'repo: relay' squashfs-root/resources/app-update.yml
+          grep -Fx 'owner: oeirughrepuiohg' squashfs-root/resources/app-update.yml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.platform }}
+          path: |
+            out/*.AppImage
+            out/*.zip
+            out/*.blockmap
+            out/nightly*.yml
+          if-no-files-found: error
+          retention-days: 3
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: out
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          sha256sum * > SHA256SUMS
+          gh release create "v$(cat ../version)" --target "$GITHUB_SHA" --prerelease --title "Relay $(cat ../version)" --notes "Unofficial fork based on T3 Code. Linux x64 AppImage and Apple Silicon zip. Mac build is ad-hoc signed and not notarized." ./*
