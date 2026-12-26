@@ -103,6 +103,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: out
@@ -114,6 +115,7 @@ jobs:
             echo "Release already published. Keeping the original assets."
             exit 0
           fi
+          python3 release_notes.py > "$RUNNER_TEMP/relay-notes.md"
           cd out
           sha256sum * > SHA256SUMS
-          gh release create "v$(cat ../version)" --target "$GITHUB_SHA" --prerelease --title "Relay $(cat ../version)" --notes "Unofficial fork based on T3 Code. Linux x64 AppImage and Apple Silicon zip. Mac build is ad-hoc signed and not notarized." ./*
+          gh release create "v$(cat ../version)" --target "$GITHUB_SHA" --prerelease --title "Relay $(cat ../version)" --notes-file "$RUNNER_TEMP/relay-notes.md" ./*
