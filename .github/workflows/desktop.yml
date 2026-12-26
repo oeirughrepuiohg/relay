@@ -63,7 +63,10 @@ jobs:
             ditto -c -k --keepParent "$app" "out/Relay-$APP_VERSION-arm64.zip"
           fi
           codesign --verify --deep --strict "$app"
-          lipo -verify_arch arm64 "$app/Contents/MacOS/$(defaults read "$app/Contents/Info" CFBundleExecutable)"
+          binary="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")"
+          lipo "$binary" -archs
+          lipo "$binary" -verify_arch arm64
+          codesign -dv "$app"
       - if: runner.os == 'Linux'
         run: |
           test -s out/nightly-linux.yml
