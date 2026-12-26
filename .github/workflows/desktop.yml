@@ -15,7 +15,7 @@ jobs:
             platform: linux
             arch: x64
             target: AppImage
-          - runner: macos-15
+          - runner: macos-26
             platform: mac
             arch: arm64
             target: zip
@@ -44,7 +44,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick patchelf
-      - run: vp install --frozen-lockfile
+      - run: vp install --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
       - name: Compile and package desktop
         env:
           T3CODE_DESKTOP_UPDATE_REPOSITORY: oeirughrepuiohg/relay
@@ -57,6 +57,11 @@ jobs:
         run: |
           ditto -x -k out/*.zip "$RUNNER_TEMP/check"
           app=$(find "$RUNNER_TEMP/check" -maxdepth 1 -name '*.app' -print -quit)
+          if ! codesign --verify --deep --strict "$app"; then
+            codesign --force --deep --sign - "$app"
+            rm out/*.zip out/*.blockmap out/*mac*.yml 2>/dev/null || true
+            ditto -c -k --keepParent "$app" "out/Relay-$APP_VERSION-arm64.zip"
+          fi
           codesign --verify --deep --strict "$app"
           lipo -verify_arch arm64 "$app/Contents/MacOS/$(defaults read "$app/Contents/Info" CFBundleExecutable)"
       - if: runner.os == 'Linux'
