@@ -111,6 +111,7 @@ async def machines(request: Request) -> Response:
         peer = tailnet.match(device, tail)
         ipv4 = next((ip for ip in view["tailscale_ips"] if ":" not in ip), None)
         result.append({
+            "id": device["id"],
             "ssh": {"host": ipv4, "username": device.get("ssh_user"),
                     "port": device.get("ssh_port")} if ipv4 else None,
             "dns": peer["dns_name"] if peer else None,

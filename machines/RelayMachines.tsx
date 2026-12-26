@@ -9,8 +9,10 @@ import { useEffect, useState } from "react";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "~/providerInstances";
-import * as Option from "effect/Option";
-import { type EnvironmentPresentation, useEnvironments } from "~/state/environments";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { associateMachines, type Associations } from "./machineAssociations";
+import { useEnvironments } from "~/state/environments";
 import { environmentServerConfigsAtom } from "~/state/server";
 import { environmentThreadShells, threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
@@ -22,6 +24,7 @@ import { toastManager } from "../ui/toast";
 
 type Alert = { key: string; level: string; message: string; since: number };
 export type Machine = {
+  id: string;
   dns?: string | null;
   ssh?: { host: string; username: string | null; port: number | null } | null;
   name: string;
@@ -189,40 +192,33 @@ export function useMachineFeed() {
   return { fleet, offline };
 }
 
-// Names are display hints only. T3 owns authentication, permissions and saved routes.
-export function matchMachine(device: Machine, environments: readonly EnvironmentPresentation[]) {
-  const names = [
-    device.name,
-    device.hostname,
-    device.dns,
-    device.dns?.split(".")[0],
-    device.ssh?.host,
-  ]
-    .filter(Boolean)
-    .map((n) => n!.toLowerCase());
-  const byRoute = environments.filter((e) =>
-    [e.entry, ...(e.entry.alternateRoutes ?? [])].some((route) => {
-      const profile = Option.getOrNull(route.profile);
-      if (!profile) return false;
-      const host =
-        profile._tag === "SshConnectionProfile"
-          ? profile.target.hostname
-          : URL.parse(profile.httpBaseUrl)?.hostname;
-      return host !== undefined && names.includes(host.toLowerCase());
-    }),
+const AssociationSchema = Schema.Record(Schema.String, Schema.String);
+export function useMachineAssociations(fleet: Machine[] | null) {
+  const { environments, isReady } = useEnvironments();
+  const [pins, setPins] = useLocalStorage<Associations, Associations>(
+    "relay:machine-associations:v1",
+    {},
+    AssociationSchema,
   );
-  if (byRoute.length === 1) return byRoute[0];
-  const matches = environments.filter((e) => {
-    const hostname = e.serverConfig?.hostname?.toLowerCase();
-    return hostname && (names.includes(hostname) || names.includes(hostname.split(".")[0]!));
-  });
-  return matches.length === 1 ? matches[0] : undefined;
+  const { rows, remember } = associateMachines(fleet ?? [], environments, pins);
+  useEffect(() => {
+    if (!isReady || !Object.keys(remember).length) return;
+    setPins((previous) => ({ ...remember, ...previous }));
+  }, [isReady, remember, setPins]);
+  const choose = (id: string, value: string) =>
+    setPins((previous) => {
+      const next = { ...previous };
+      if (value) next[id] = value;
+      else delete next[id];
+      return next;
+    });
+  return { rows, choose, pins };
 }
 
 export function RelayMachines() {
   const { fleet, offline } = useMachineFeed();
   const [open, setOpen] = useState(false);
-  const { environments } = useEnvironments();
+  const { rows } = useMachineAssociations(fleet);
   const navigate = useNavigate();
   if (offline)
     return (
@@ -235,11 +231,11 @@ export function RelayMachines() {
   const alerts = fleet.reduce((n, d) => n + d.alerts.length, 0);
   const first = ranked[0];
   const match = (device: Machine) => {
-    const env = matchMachine(device, environments);
+    const env = rows.find((row) => row.device === device)?.saved;
     return env?.connection.phase === "connected" ? env.environmentId : undefined;
   };
   function action(device: Machine, alert: Alert) {
-    const { alerts: _, ssh: _ssh, dns: _dns, ...details } = device;
+    const { id: _id, alerts: _, ssh: _ssh, dns: _dns, ...details } = device;
     return (
       <Investigate
         machine={device.name}

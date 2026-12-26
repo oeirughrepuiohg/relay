@@ -90,6 +90,7 @@ class Store:
             if key in data["devices"]:
                 raise HarnessError(f"device {name!r} already exists; use update_device")
             dev = {
+                "id": secrets.token_hex(16),
                 "name": key,
                 "host": host or key,
                 "ssh_user": None,

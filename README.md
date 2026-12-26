@@ -35,6 +35,8 @@ The Relay status icon shows machine counts and alerts. Closing the last window l
 
 Open **Settings → Machines** or choose **Manage machines** from the sidebar. The list matches reports to known SSH routes, saved server addresses and hostnames. The map and connection list below it retain the existing pairing and routing controls.
 
+Relay remembers unique matches on this desktop by machine ID and environment ID. Use the **Environment** menu to correct a match, resolve an ambiguous address, or choose **Monitor only**. Changing this association does not grant access or delete a saved connection.
+
 - **Connect all** opens a review of online machines without a matching saved connection. Check the accounts and deselect any machines you only want to monitor. Confirming can install or start a remote server using your local SSH credentials.
 - **Automatically connect** turns a saved connection on or off for this desktop. New installations need their own authorized connections.
 - **Link agents** opens the access picker for a source machine. Select destinations, choose permissions and optionally link back where supported. Review or revoke links in Sharing & access.

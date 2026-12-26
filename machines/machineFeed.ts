@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export type Machine = {
+  id: string;
   name: string;
   hostname: string | null;
   dns: string | null;

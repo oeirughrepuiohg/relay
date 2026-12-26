@@ -76,6 +76,7 @@ it("reviews only new online destinations, then opens peer linking from the chose
     snapshot: async () =>
       JSON.stringify(
         ["studio", "portable", "build", "archive", "sensor"].map((name, i) => ({
+          id: name,
           name,
           online: i !== 4,
           alerts: [],
@@ -103,6 +104,44 @@ it("reviews only new online destinations, then opens peer linking from the chose
     await screen.getByRole("button", { name: "Link agents from portable" }).click();
     await expect.element(page.getByText("remote to local")).toBeVisible();
   } finally {
+    localStorage.removeItem("relay:machine-associations:v1");
+    vi.unstubAllGlobals();
+  }
+});
+
+it("requires a choice for conflicting routes and keeps it across a rename without connecting", async () => {
+  const key = "relay:machine-associations:v1";
+  const setEnabled = vi.fn();
+  mock.connect.mockClear();
+  let machine = {
+    id: "fixed-id",
+    name: "studio",
+    online: true,
+    ssh: { host: "192.0.2.2", port: 22 },
+    alerts: [],
+  };
+  vi.stubGlobal("desktopBridge", {});
+  vi.stubGlobal("relayMachines", { snapshot: async () => JSON.stringify([machine]) });
+  try {
+    {
+      await using screen = await render(<MachineConnections setEnabled={setEnabled} />);
+      const select = screen.getByRole("combobox", { name: "Environment for studio" });
+      await expect.element(select).toHaveValue("");
+      expect(screen.getByRole("button", { name: "Connect all" }).query()).toBeNull();
+      await select.selectOptions("remote");
+      await expect.element(select).toHaveValue("remote");
+      expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({ "fixed-id": "remote" });
+    }
+    machine = { ...machine, name: "renamed", ssh: { host: "192.0.2.11", port: 22 } };
+    await using screen = await render(<MachineConnections setEnabled={setEnabled} />);
+    const select = screen.getByRole("combobox", { name: "Environment for renamed" });
+    await expect.element(select).toHaveValue("remote");
+    await select.selectOptions("monitor-only");
+    await expect.element(select).toHaveValue("monitor-only");
+    expect(mock.connect).not.toHaveBeenCalled();
+    expect(setEnabled).not.toHaveBeenCalled();
+  } finally {
+    localStorage.removeItem(key);
     vi.unstubAllGlobals();
   }
 });

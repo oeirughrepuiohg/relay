@@ -16,14 +16,15 @@ import {
   DialogPanel,
   DialogFooter,
 } from "../ui/dialog";
-import { Investigate, matchMachine, useMachineFeed } from "../sidebar/RelayMachines";
+import { Investigate, useMachineAssociations, useMachineFeed } from "../sidebar/RelayMachines";
+import { monitorOnly } from "../sidebar/machineAssociations";
 import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
 import {
   parseManualDesktopSshTarget,
   formatDesktopSshConnectionError,
 } from "./ConnectionsSettings.logic";
 
-type Candidate = { name: string; host: string; username: string; port: string };
+type Candidate = { id: string; name: string; host: string; username: string; port: string };
 type Props = { setEnabled: (id: EnvironmentId, enabled: boolean) => Promise<void> };
 
 export function MachineConnections({ setEnabled }: Props) {
@@ -40,7 +41,7 @@ export function MachineConnections({ setEnabled }: Props) {
   const [busy, setBusy] = useState("");
   const inFlight = useRef(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [connected, setConnected] = useState<Record<string, EnvironmentId>>({});
+  const { rows: associated, choose, pins } = useMachineAssociations(fleet);
   const m = useMessages();
   if (offline)
     return (
@@ -49,21 +50,19 @@ export function MachineConnections({ setEnabled }: Props) {
       </p>
     );
   if (!fleet?.length || !isReady) return null;
-  const rows = fleet.map((device) => {
-    const saved =
-      environments.find((e) => e.environmentId === connected[device.name]) ??
-      matchMachine(device, environments);
+  const rows = associated.map(({ device, saved, choice, ambiguous }) => {
     const ssh = device.ssh;
     const candidate =
-      !saved && device.online && ssh && window.desktopBridge
+      !saved && !choice && !ambiguous && device.online && ssh && window.desktopBridge
         ? {
+            id: device.id,
             name: device.name,
             host: ssh.host,
             username: ssh.username ?? "",
             port: String(ssh.port ?? 22),
           }
         : null;
-    return { device, saved, candidate };
+    return { device, saved, candidate, choice, ambiguous };
   });
   const available = rows.flatMap((row) => (row.candidate ? [row.candidate] : []));
   const targets = rows.flatMap((row) =>
@@ -86,7 +85,7 @@ export function MachineConnections({ setEnabled }: Props) {
           const target = parseManualDesktopSshTarget(item, m);
           const result = await connect({ target, label: item.name });
           if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-          setConnected((old) => ({ ...old, [item.name]: result.value }));
+          choose(item.id, result.value);
           setErrors((old) => ({ ...old, [item.name]: "" }));
         } catch (error) {
           failed.push(item);
@@ -114,7 +113,7 @@ export function MachineConnections({ setEnabled }: Props) {
         )}
       </div>
       <div className="divide-y divide-border rounded-xl border border-border px-3">
-        {rows.map(({ device: d, saved, candidate }) => {
+        {rows.map(({ device: d, saved, candidate, choice, ambiguous }) => {
           const local = saved && saved.environmentId === primary;
           const source = sources.find((s) => s.environmentId === saved?.environmentId);
           const others = targets.filter((id) => id !== source?.environmentId);
@@ -175,6 +174,40 @@ export function MachineConnections({ setEnabled }: Props) {
                   </Button>
                 )}
               </div>
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                Environment
+                <select
+                  aria-label={"Environment for " + d.name}
+                  className="min-w-0 max-w-full rounded border border-border bg-background px-1 py-0.5 text-foreground"
+                  value={choice ?? saved?.environmentId ?? ""}
+                  onChange={(e) => choose(d.id, e.target.value)}
+                >
+                  <option value="">{ambiguous ? "Choose a match…" : "Automatic"}</option>
+                  <option value={monitorOnly}>Monitor only</option>
+                  {choice && choice !== monitorOnly && !saved && (
+                    <option disabled value={choice}>
+                      Saved environment unavailable
+                    </option>
+                  )}
+                  {environments.map((e) => (
+                    <option
+                      key={e.environmentId}
+                      value={e.environmentId}
+                      disabled={
+                        e.environmentId !== choice && Object.values(pins).includes(e.environmentId)
+                      }
+                    >
+                      {e.label} · {e.environmentId.slice(0, 8)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {ambiguous && (
+                <p className="text-xs text-warning-foreground">
+                  Check the saved environment before connecting. Choose Monitor only to leave it
+                  unpaired.
+                </p>
+              )}
               {saved &&
                 !local &&
                 saved.entry.target._tag !== "PrimaryConnectionTarget" &&

@@ -36,7 +36,7 @@ jobs:
           cp overlay/machines/{machineFeed,relayMachines}.ts apps/desktop/src/ipc/methods/
           cp overlay/machines/machineTray.ts apps/desktop/src/app/
           cp overlay/machines/MachineConnections.tsx apps/web/src/components/settings/
-          cp overlay/machines/RelayMachines.tsx apps/web/src/components/sidebar/
+          cp overlay/machines/{RelayMachines.tsx,machineAssociations.ts} apps/web/src/components/sidebar/
           cp overlay/relayMac.ts apps/desktop/src/updates/
           python3 overlay/brand.py
           echo "APP_VERSION=$(cat overlay/version)" >> "$GITHUB_ENV"
