@@ -9,7 +9,8 @@ import { useEffect, useState } from "react";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "~/providerInstances";
-import { useEnvironments } from "~/state/environments";
+import * as Option from "effect/Option";
+import { type EnvironmentPresentation, useEnvironments } from "~/state/environments";
 import { environmentServerConfigsAtom } from "~/state/server";
 import { environmentThreadShells, threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
@@ -20,9 +21,11 @@ import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popov
 import { toastManager } from "../ui/toast";
 
 type Alert = { key: string; level: string; message: string; since: number };
-type Machine = {
+export type Machine = {
+  dns?: string | null;
+  ssh?: { host: string; username: string | null; port: number | null } | null;
   name: string;
-  hostname?: string;
+  hostname?: string | null;
   os: string | null;
   online: boolean | null;
   last_report: string | null;
@@ -151,11 +154,10 @@ function Running({ id }: { id: EnvironmentId }) {
   );
 }
 
-export function RelayMachines() {
+export function useMachineFeed() {
   const [fleet, setFleet] = useState<Machine[] | null>(null);
   const [offline, setOffline] = useState(false);
-  const [open, setOpen] = useState(false);
-  const { environments } = useEnvironments();
+
   useEffect(() => {
     const api = window.relayMachines;
     if (!api) return;
@@ -184,6 +186,44 @@ export function RelayMachines() {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
+  return { fleet, offline };
+}
+
+// Names are display hints only. T3 owns authentication, permissions and saved routes.
+export function matchMachine(device: Machine, environments: readonly EnvironmentPresentation[]) {
+  const names = [
+    device.name,
+    device.hostname,
+    device.dns,
+    device.dns?.split(".")[0],
+    device.ssh?.host,
+  ]
+    .filter(Boolean)
+    .map((n) => n!.toLowerCase());
+  const byRoute = environments.filter((e) =>
+    [e.entry, ...(e.entry.alternateRoutes ?? [])].some((route) => {
+      const profile = Option.getOrNull(route.profile);
+      if (!profile) return false;
+      const host =
+        profile._tag === "SshConnectionProfile"
+          ? profile.target.hostname
+          : URL.parse(profile.httpBaseUrl)?.hostname;
+      return host !== undefined && names.includes(host.toLowerCase());
+    }),
+  );
+  if (byRoute.length === 1) return byRoute[0];
+  const matches = environments.filter((e) => {
+    const hostname = e.serverConfig?.hostname?.toLowerCase();
+    return hostname && (names.includes(hostname) || names.includes(hostname.split(".")[0]!));
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function RelayMachines() {
+  const { fleet, offline } = useMachineFeed();
+  const [open, setOpen] = useState(false);
+  const { environments } = useEnvironments();
+  const navigate = useNavigate();
   if (offline)
     return (
       <p role="status" className="px-2 text-xs text-muted-foreground">
@@ -194,15 +234,12 @@ export function RelayMachines() {
   const ranked = fleet.toSorted((a, b) => urgency(b) - urgency(a));
   const alerts = fleet.reduce((n, d) => n + d.alerts.length, 0);
   const first = ranked[0];
-  const match = (device: Machine) =>
-    environments.find(
-      (e) =>
-        e.connection.phase === "connected" &&
-        e.serverConfig?.hostname &&
-        [device.name, device.hostname].includes(e.serverConfig.hostname.split(".")[0]!),
-    )?.environmentId;
+  const match = (device: Machine) => {
+    const env = matchMachine(device, environments);
+    return env?.connection.phase === "connected" ? env.environmentId : undefined;
+  };
   function action(device: Machine, alert: Alert) {
-    const { alerts: _, ...details } = device;
+    const { alerts: _, ssh: _ssh, dns: _dns, ...details } = device;
     return (
       <Investigate
         machine={device.name}
@@ -236,7 +273,19 @@ export function RelayMachines() {
           padding="compact"
           className="max-w-[90vw]"
         >
-          <PopoverTitle>Machines</PopoverTitle>
+          <div className="flex items-center justify-between">
+            <PopoverTitle>Machines</PopoverTitle>
+            <Button
+              variant="ghost"
+              size="compact"
+              onClick={() => {
+                setOpen(false);
+                void navigate({ to: "/settings/connections" });
+              }}
+            >
+              Manage machines
+            </Button>
+          </div>
           <div className="max-h-[65vh] divide-y divide-border overflow-y-auto">
             {ranked.length === 0 && <p>No machines registered.</p>}
             {ranked.map((d) => {

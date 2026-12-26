@@ -1,5 +1,6 @@
 """The hub: one HTTP service on the tailnet serving
   POST /report      reporter ingestion (machine identified by its Tailscale IP)
+  /machines         desktop discovery and monitoring
   /mcp              MCP over streamable HTTP for agents
   /                 web dashboard (view devices, edit descriptions/tags, prune notes)
 Only tailnet nodes owned by allowed logins may connect (default: the hub node's owner).
@@ -107,7 +108,12 @@ async def machines(request: Request) -> Response:
         memory = report.get("memory") or {}
         load = report.get("load") or []
         disk = max(report.get("disks") or [], key=lambda d: d["used_pct"], default=None)
+        peer = tailnet.match(device, tail)
+        ipv4 = next((ip for ip in view["tailscale_ips"] if ":" not in ip), None)
         result.append({
+            "ssh": {"host": ipv4, "username": device.get("ssh_user"),
+                    "port": device.get("ssh_port")} if ipv4 else None,
+            "dns": peer["dns_name"] if peer else None,
             "name": name, "os": view["os"], "online": view["online"],
             "last_report": view["last_report"], "hostname": report.get("hostname"),
             "load": load[0] if load else None, "ram": memory.get("total_gb"),

@@ -118,3 +118,42 @@
 +          if (environment.platform !== "darwin" && !hasMachineTray() && !(yield* Ref.get(state.quitting))) {
              yield* app.quit;
            }
+--- a/apps/web/src/components/settings/ConnectionsSettings.tsx
++++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
+@@ -154,3 +154,4 @@
+   SavedBackendListRow,
+ } from "./SavedEnvironmentRows";
++import { MachineConnections } from "./MachineConnections";
+ import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
+@@ -1628,5 +1629,5 @@
+       <SettingsSection
+         {...searchableSetting("remote-environments")}
+-        title={gt`Environments`}
++        title={gt`Machines`}
+         titleAction={
+           roomForMap ? (
+@@ -1667,4 +1668,5 @@
+         }
+       >
++        {desktopBridge && <MachineConnections setEnabled={handleSetSavedBackendEnabled} />}
+         {environmentsView === "map" ? (
+           <EnvironmentsMap
+--- a/apps/web/src/components/settings/settingsSearch.ts
++++ b/apps/web/src/components/settings/settingsSearch.ts
+@@ -121,5 +121,5 @@
+   "/settings/source-control": msg("Source control & issues"),
+   "/settings/worktrees": msg("Worktrees"),
+-  "/settings/connections": msg("Environments"),
++  "/settings/connections": msg("Machines"),
+   "/settings/access": msg("Sharing & access"),
+   "/settings/secrets": msg("Secrets"),
+@@ -1776,7 +1776,7 @@
+   {
+     id: "remote-environments",
+-    title: msg("Environments"),
++    title: msg("Machines"),
+     to: "/settings/connections",
+-    searchTerms: [msg("add pair backend host code ssh config agent tunnel saved t3 connect")],
++    searchTerms: [msg("environments health machines add pair backend host code ssh config agent tunnel saved t3 connect")],
+   },
+   {

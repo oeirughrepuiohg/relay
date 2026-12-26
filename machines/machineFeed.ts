@@ -5,6 +5,8 @@ import { join } from "node:path";
 export type Machine = {
   name: string;
   hostname: string | null;
+  dns: string | null;
+  ssh: { host: string; username: string | null; port: number | null } | null;
   os: string | null;
   online: boolean | null;
   last_report: string | null;
