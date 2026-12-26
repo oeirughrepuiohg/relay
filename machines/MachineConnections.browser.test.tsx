@@ -67,7 +67,10 @@ vi.mock("./LinkSeveralEnvironments", () => ({
   }) => <div>{environmentId + " to " + preset.join(",")}</div>,
 }));
 vi.mock("~/hooks/useScratchProject", () => ({ useScratchProject: () => ({}) }));
-vi.mock("~/state/server", () => ({ environmentServerConfigsAtom: {} }));
+vi.mock("~/state/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/state/server")>()),
+  environmentServerConfigsAtom: {},
+}));
 vi.mock("~/state/threads", () => ({ threadEnvironment: {}, environmentThreadShells: {} }));
 vi.mock("~/state/use-orchestration-command", () => ({ useOrchestrationCommand: () => vi.fn() }));
 it("reviews only new online destinations, then opens peer linking from the chosen source", async () => {
