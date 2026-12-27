@@ -19,10 +19,20 @@ Unofficial desktop fork of [T3 Code](https://github.com/pingdotgg/t3code). Indep
 
 ## Downloads
 
-Relay can be built from source for the same desktop platforms as [T3 Code](https://github.com/pingdotgg/t3code). See [nightly releases](https://github.com/oeirughrepuiohg/relay/releases) for the prebuilt packages currently available.
+Check [nightly releases](https://github.com/oeirughrepuiohg/relay/releases) for available downloads. Each build targets the following packages.
+
+| Desktop | x64 | ARM64 |
+| --- | --- | --- |
+| macOS | Intel DMG and ZIP (experimental) | Apple Silicon DMG (experimental) and ZIP |
+| Windows | EXE (experimental) | EXE (experimental) |
+| Linux | AppImage and DEB (experimental) | AppImage and DEB (experimental) |
+
+The Linux x64 AppImage and Apple Silicon ZIP are the established builds. Other packages are experimental until installation, updates and Machines have been verified on that hardware. If one build fails, the others can still ship. Windows and macOS each need both architectures for their shared update feed. If either is missing, download the matching package manually.
 
 Quit other desktop instances before starting Relay. They may share settings and URL handlers.
 
+- **Windows** — The installer is unsigned and may trigger a SmartScreen warning. These builds use the native Windows backend and omit the bundled Linux runtime for WSL.
+- **Debian and Ubuntu** — Install the matching `.deb` package with `sudo apt install ./Relay-VERSION-ARCH.deb`. In-app nightly updates install through `dpkg`/`apt`, or you can install a newer `.deb` the same way.
 - **AppImage** — Keep the file writable for nightly updates.
 - **macOS** — The current build is ad-hoc signed and hasn’t been notarized by Apple. Use the optional Relay installer for in-app updates or install updates manually.
 

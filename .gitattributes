@@ -1,0 +1,3 @@
+*.patch text eol=lf
+version text eol=lf
+upstream text eol=lf

@@ -59,4 +59,5 @@ if old_pin and pin != old_pin:
     print(f"- [All upstream changes]({upstream}/compare/{old_pin}...{pin})")
 if pin != old_pin:
     print(f"- [T3 Code release notes]({upstream}/releases/tag/{tag})")
-print("\n</details>\n\nRelay is an unofficial fork of T3 Code. The macOS build is ad-hoc signed and not notarized.")
+print("\n</details>\n\nRelay is an unofficial fork of T3 Code. Windows installers are unsigned. macOS builds are ad-hoc signed and not notarized.")
+print("Windows, Intel Mac, Linux ARM64, DMG and DEB packages are experimental.")
