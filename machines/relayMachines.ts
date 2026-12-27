@@ -10,6 +10,7 @@ import {
   scanHubs,
   setupLocalHub,
   uninstallLocalReporter,
+  updateHub,
 } from "./hubManager.ts";
 import { machineSnapshot, themeSyncPull, themeSyncPush } from "./machineFeed.ts";
 
@@ -121,5 +122,23 @@ export const relayHubUninstallReporter = DesktopIpc.makeIpcMethod({
   result: Schema.String,
   handler: Effect.fn("desktop.ipc.hubUninstallReporter")(function* () {
     return JSON.stringify(yield* Effect.promise(uninstallLocalReporter));
+  }),
+});
+
+export const relayHubUpdate = DesktopIpc.makeIpcMethod({
+  channel: "relay:hub-update",
+  payload: Schema.String,
+  result: Schema.String,
+  handler: Effect.fn("desktop.ipc.hubUpdate")(function* (rawOptions) {
+    let options: { targetRef?: string | null } = {};
+    try {
+      const parsed: unknown = rawOptions ? JSON.parse(rawOptions) : {};
+      if (typeof parsed === "object" && parsed !== null) {
+        options = parsed as { targetRef?: string | null };
+      }
+    } catch {
+      options = {};
+    }
+    return JSON.stringify(yield* Effect.promise(() => updateHub(options)));
   }),
 });

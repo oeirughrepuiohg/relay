@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { useGT } from "gt-react";
+import { notifyRelayHubStatusChanged } from "../sidebar/hubUpdate";
+import { notifyMachineFeedChanged } from "../sidebar/RelayMachines";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { toastManager } from "../ui/toast";
 import { HubSetupDialog } from "./HubSettings";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -11,6 +14,7 @@ export function ThemeSyncRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const [hubDialogOpen, setHubDialogOpen] = useState(false);
+  const [updatingHub, setUpdatingHub] = useState(false);
   const {
     available,
     globalEnabled,
@@ -34,7 +38,46 @@ export function ThemeSyncRow() {
   const isUnavailable = phase === "unconfigured" || phase === "unsupported";
   const canOpenHubSetup =
     typeof window !== "undefined" && typeof window.relayMachines?.hubStatus === "function";
+  const canUpdateHub =
+    typeof window !== "undefined" && typeof window.relayMachines?.hubUpdate === "function";
   const otherDevices = knownDevices.filter((name) => name !== selfDevice);
+
+  async function handleUpdateHub() {
+    const api = window.relayMachines;
+    if (!api?.hubUpdate || updatingHub) return;
+    setUpdatingHub(true);
+    try {
+      const result = JSON.parse(await api.hubUpdate("{}")) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (!result.ok) {
+        toastManager.add({
+          type: "error",
+          title: gt`Could not update Machines hub`,
+          description: result.error,
+        });
+        return;
+      }
+      notifyMachineFeedChanged();
+      notifyRelayHubStatusChanged();
+      refresh();
+      toastManager.add({
+        type: "success",
+        title: gt`Machines hub updated`,
+        description: result.message,
+      });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not update Machines hub`,
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setUpdatingHub(false);
+    }
+  }
 
   let globalDescription: string;
   if (phase === "unconfigured") {
@@ -79,6 +122,15 @@ export function ThemeSyncRow() {
             {phase === "unconfigured" && canOpenHubSetup ? (
               <Button size="xs" variant="outline" onClick={() => setHubDialogOpen(true)}>
                 {gt`Set up hub`}
+              </Button>
+            ) : phase === "unsupported" && canUpdateHub ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={updatingHub}
+                onClick={() => void handleUpdateHub()}
+              >
+                {updatingHub ? gt`Updating hub…` : gt`Update hub`}
               </Button>
             ) : null}
             <Switch

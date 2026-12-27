@@ -2,14 +2,17 @@ diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopAp
 index 7a5699a0..9e54447a 100644
 --- a/apps/desktop/src/app/DesktopApp.ts
 +++ b/apps/desktop/src/app/DesktopApp.ts
-@@ -16,4 +16,6 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
+@@ -15,6 +15,8 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
+ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
  import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
  import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 +import { existsSync } from "node:fs";
 +import { startMachineTray } from "./machineTray.ts";
  import * as DesktopAppActivation from "./DesktopAppActivation.ts";
  import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
-@@ -480,4 +482,10 @@ const startup = Effect.gen(function* () {
+ import * as DesktopClerk from "./DesktopClerk.ts";
+@@ -479,6 +481,12 @@ const startup = Effect.gen(function* () {
+   );
    // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.
    yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
 +  const icon = environment.resolveResourcePathCandidates("icon.png").find(path => existsSync(path));
@@ -20,28 +23,34 @@ index 7a5699a0..9e54447a 100644
 +  }
    yield* bootstrap(backendStarted).pipe(
      Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
+   );
 diff --git a/apps/desktop/src/app/DesktopLifecycle.ts b/apps/desktop/src/app/DesktopLifecycle.ts
 index c82952f9..e4971d39 100644
 --- a/apps/desktop/src/app/DesktopLifecycle.ts
 +++ b/apps/desktop/src/app/DesktopLifecycle.ts
-@@ -20,4 +20,5 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
+@@ -19,6 +19,7 @@ import * as DesktopShutdown from "./DesktopShutdown.ts";
+ import * as ElectronApp from "../electron/ElectronApp.ts";
  import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
  import * as ElectronTheme from "../electron/ElectronTheme.ts";
 +import { hasMachineTray } from "./machineTray.ts";
  import * as ElectronWindow from "../electron/ElectronWindow.ts";
  import * as DesktopState from "./DesktopState.ts";
-@@ -324,5 +325,5 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
+ import * as DesktopWindow from "../window/DesktopWindow.ts";
+@@ -323,7 +324,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
+         Effect.gen(function* () {
            const app = yield* ElectronApp.ElectronApp;
            const state = yield* DesktopState.DesktopState;
 -          if (environment.platform !== "darwin" && !(yield* Ref.get(state.quitting))) {
 +          if (environment.platform !== "darwin" && !hasMachineTray() && !(yield* Ref.get(state.quitting))) {
              yield* app.quit;
            }
+         }).pipe(Effect.withSpan("desktop.lifecycle.windowAllClosed")),
 diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-index dc80c7f9..31f92d7e 100644
+index dc80c7f9..f6a76db2 100644
 --- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
 +++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-@@ -12,4 +12,17 @@ import * as DesktopIpc from "./DesktopIpc.ts";
+@@ -11,6 +11,20 @@ import {
+ import * as DesktopIpc from "./DesktopIpc.ts";
  import { installNotificationBadge } from "./methods/notificationBadge.ts";
  import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 +import {
@@ -53,13 +62,16 @@ index dc80c7f9..31f92d7e 100644
 +  relayHubSetupLocal,
 +  relayHubStatus,
 +  relayHubUninstallReporter,
++  relayHubUpdate,
 +  relayMachines,
 +  relayThemePull,
 +  relayThemePush,
 +} from "./methods/relayMachines.ts";
  import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
  import {
-@@ -138,4 +151,15 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+   getHostEnvironmentId,
+@@ -137,6 +151,18 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+   yield* ipc.handle(restartAudioService);
    yield* ipc.handle(getClientSettings);
    yield* ipc.handle(setClientSettings);
 +  yield* ipc.handle(relayMachines);
@@ -73,13 +85,16 @@ index dc80c7f9..31f92d7e 100644
 +  yield* ipc.handle(relayHubControlLocal);
 +  yield* ipc.handle(relayHubInstallReporter);
 +  yield* ipc.handle(relayHubUninstallReporter);
++  yield* ipc.handle(relayHubUpdate);
    yield* ipc.handle(getConnectionCatalog);
    yield* ipc.handle(getSnapShotState);
+   yield* ipc.handle(setupSnapShot);
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index 81262526..cf3c89ce 100644
+index 81262526..1685c429 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
-@@ -109,4 +109,18 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
+@@ -108,6 +108,21 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
+ // Toggling this setting relaunches the app; cache per window to avoid repeated sync IPC.
  let cachedLocalEnvironmentEnabled: boolean | undefined;
  
 +contextBridge.exposeInMainWorld("relayMachines", {
@@ -94,78 +109,97 @@ index 81262526..cf3c89ce 100644
 +  hubControlLocal: (action: string) => ipcRenderer.invoke("relay:hub-control-local", action),
 +  hubInstallReporter: (url: string) => ipcRenderer.invoke("relay:hub-install-reporter", url),
 +  hubUninstallReporter: () => ipcRenderer.invoke("relay:hub-uninstall-reporter"),
++  hubUpdate: (payload?: string) => ipcRenderer.invoke("relay:hub-update", payload ?? "{}"),
 +});
 +
  contextBridge.exposeInMainWorld("desktopBridge", {
    connectConfig: __T3CODE_BUILD_CONNECT_CONFIG__,
+   isCustomFrontend: () => ipcRenderer.sendSync(IpcChannels.IS_CUSTOM_FRONTEND_CHANNEL) === true,
 diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
 index 974704d8..3006c46e 100644
 --- a/apps/web/src/appInit.tsx
 +++ b/apps/web/src/appInit.tsx
-@@ -41,4 +41,5 @@ import {
+@@ -40,6 +40,7 @@ import {
+   useComposerDraftStore,
  } from "./composerDraftStore";
  import { environmentCatalog } from "./connection/catalog";
 +import { startRelayThemeSync } from "./components/settings/themeSync";
  import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
  import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
-@@ -326,4 +327,5 @@ export function startAppServices(): AppRouter {
+ import { startThemeBackground } from "./themeBackground";
+@@ -325,6 +326,7 @@ export function startAppServices(): AppRouter {
+   startThemeBackground();
    startBrowserChromeThemeSync(router);
    startDefaultThemeAdoption();
 +  if (isElectron) startRelayThemeSync();
    startModelPreferencesMigration();
    startFollowingWorkspaceDefaults();
+   startGitHubStarPromptSync();
 diff --git a/apps/web/src/components/settings/AppearanceSettingsPanel.tsx b/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
 index 76633d97..8cd09b54 100644
 --- a/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
-@@ -40,4 +40,5 @@ import { TypographySection } from "./TypographySettings";
+@@ -39,6 +39,7 @@ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
+ import { TypographySection } from "./TypographySettings";
  import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
  import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 +import { ThemeSyncRow } from "./ThemeSyncRow";
  
  const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
-@@ -176,4 +177,6 @@ export function AppearanceSettingsPanel() {
+   artwork: msg("Artwork"),
+@@ -175,6 +176,8 @@ export function AppearanceSettingsPanel() {
+         </div>
        </SettingsSection>
  
 +      <ThemeSyncRow />
 +
        <SettingsSection id="appearance-interface" title={gt`Interface`}>
          <SettingsRow
+           {...searchableSetting("setting-appearance-contrast")}
 diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
 index f6772c84..893db32b 100644
 --- a/apps/web/src/components/settings/ConnectionsSettings.tsx
 +++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
-@@ -154,4 +154,5 @@ import {
+@@ -153,6 +153,7 @@ import {
+   LocalEnvironmentMcpUrlRow,
    SavedBackendListRow,
  } from "./SavedEnvironmentRows";
 +import { MachineConnections } from "./MachineConnections";
  import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
  
-@@ -1628,5 +1629,5 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+ const DEFAULT_TAILSCALE_SERVE_PORT = 443;
+@@ -1627,7 +1628,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+       ) : null}
        <SettingsSection
          {...searchableSetting("remote-environments")}
 -        title={gt`Environments`}
 +        title={gt`Machines`}
          titleAction={
            roomForMap ? (
-@@ -1667,4 +1668,5 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+             <ToggleGroup
+@@ -1666,6 +1667,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+           </div>
          }
        >
 +        {desktopBridge && <MachineConnections setEnabled={handleSetSavedBackendEnabled} />}
          {environmentsView === "map" ? (
            <EnvironmentsMap
+             footerId={searchableSetting("linked-environments").id}
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index a00f440c..0935b162 100644
+index a00f440c..da0f0b2a 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -121,5 +121,5 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
+@@ -120,7 +120,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
+   "/settings/tools": msg("Tools"),
    "/settings/source-control": msg("Source control & issues"),
    "/settings/worktrees": msg("Worktrees"),
 -  "/settings/connections": msg("Environments"),
 +  "/settings/connections": msg("Machines"),
    "/settings/access": msg("Sharing & access"),
    "/settings/secrets": msg("Secrets"),
-@@ -378,4 +378,18 @@ const SETTINGS_SEARCH_ITEMS = [
+   "/settings/maintenance": msg("Maintenance"),
+@@ -377,6 +377,20 @@ const SETTINGS_SEARCH_ITEMS = [
+     searchTerms: [msg("Colors & themes"), msg("appearance colors palette custom import")],
      targetId: "appearance",
    },
 +  {
@@ -184,34 +218,40 @@ index a00f440c..0935b162 100644
 +  },
    {
      // Prefixed because the slider control already owns the `appearance-contrast` id.
-@@ -1776,7 +1790,14 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "setting-appearance-contrast",
+@@ -1775,9 +1789,16 @@ const SETTINGS_SEARCH_ITEMS = [
+   },
    {
      id: "remote-environments",
 -    title: msg("Environments"),
 +    title: msg("Machines"),
-     to: "/settings/connections",
--    searchTerms: [msg("add pair backend host code ssh config agent tunnel saved t3 connect")],
++    to: "/settings/connections",
 +    searchTerms: [msg("environments health machines add pair backend host code ssh config agent tunnel saved t3 connect")],
 +  },
 +  {
 +    id: "relay-hub",
 +    title: msg("Machines hub"),
-+    to: "/settings/connections",
+     to: "/settings/connections",
+-    searchTerms: [msg("add pair backend host code ssh config agent tunnel saved t3 connect")],
 +    searchTerms: [msg("hub tailscale alerts theme sync mcp monitor reporter background service")],
 +    desktopOnly: true,
    },
    {
+     id: "load-balancing",
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
 index 8999090d..b7fb65fc 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
-@@ -48,4 +48,5 @@ import { IssueGlyph } from "../issue/issuePresentation";
+@@ -47,6 +47,7 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
+ import { IssueGlyph } from "../issue/issuePresentation";
  import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
  import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 +import { Investigate, RelayMachines } from "./RelayMachines";
  import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
  import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
-@@ -363,5 +364,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
+@@ -362,7 +363,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+         </>
        )}
        <SidebarThreadUndoNotice />
 -      <SidebarHostPressureWarning />
@@ -220,17 +260,21 @@ index 8999090d..b7fb65fc 100644
 +      )} />
        <SidebarUpdatePill />
      </SidebarMenu>
-@@ -378,4 +381,5 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+   );
+@@ -377,6 +380,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+     <SidebarFooter className="@container">
        {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
        <div className="-mb-1 flex flex-col gap-2 empty:hidden">
 +        {isElectron && <RelayMachines />}
          <SidebarProviderUpdatePill />
          <SidebarUpdateArchitectureWarning />
+       </div>
 diff --git a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
 index c69f49a7..2722ea89 100644
 --- a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
 +++ b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
-@@ -51,5 +51,7 @@ type Strained = {
+@@ -50,7 +50,9 @@ type Strained = {
+ 
  const DISMISSALS_KEY = "t3code:host-pressure-dismissals";
  
 -export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
@@ -239,29 +283,275 @@ index c69f49a7..2722ea89 100644
 +export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning({ action }: PressureAction) {
    const m = useMessages();
    const dismissLabelId = useId();
-@@ -104,5 +106,5 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
+   const configs = useServerConfigs();
+@@ -103,7 +105,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
+         </SharedTooltipTrigger>
          <PopoverPopup side="top" align="end" padding="compact" width="md">
            {only === null ? (
 -            <MachinesDetails strained={strained} />
 +            <MachinesDetails strained={strained} action={action} />
            ) : (
              <>
-@@ -113,4 +115,5 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
+               <KindExplanations
+@@ -112,6 +114,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
+                 machineName={only.label}
                />
                <AgentList environmentId={only.environmentId} pressure={only.pressure} />
 +              {action?.(only)}
              </>
            )}
-@@ -171,5 +174,5 @@ function KindExplanations(props: {
+           <div
+@@ -170,7 +173,7 @@ function KindExplanations(props: {
+ }
  
  /** Each problem is explained once; each machine then lists its own problems and agents. */
 -function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) {
 +function MachinesDetails(props: PressureAction & { readonly strained: ReadonlyArray<Strained> }) {
    const m = useMessages();
    const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
-@@ -195,4 +198,5 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> })
+     props.strained.some((entry) => entry.kinds.includes(kind)),
+@@ -194,6 +197,7 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> })
+             </p>
            ) : null}
            <AgentList environmentId={entry.environmentId} pressure={entry.pressure} />
 +          {props.action?.(entry)}
          </section>
        ))}
+     </>
+diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
+index f46d659c..06317ea1 100644
+--- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
++++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
+@@ -410,9 +410,11 @@ function SidebarUpdateControl() {
+         bridge && action === "none" && canCheckForUpdate(state)
+           ? bridge.checkForUpdate()
+           : undefined;
+-      void Promise.allSettled([appCheck, checkProviderUpdates({ quiet: true })]).then(() =>
+-        setProviderCheck(null),
+-      );
++      void Promise.allSettled([
++        appCheck,
++        checkProviderUpdates({ quiet: true }),
++        everything.refreshHub?.(),
++      ]).then(() => setProviderCheck(null));
+       return;
+     }
+ 
+@@ -462,7 +464,9 @@ function SidebarUpdateControl() {
+       });
+     setProviderCheck("button");
+     const providersChecked = checkProviderUpdates().finally(() => setProviderCheck(null));
+-    void Promise.allSettled([appCheck, providersChecked]).then(() => setIsActionPending(false));
++    void Promise.allSettled([appCheck, providersChecked, everything.refreshHub?.()]).then(() =>
++      setIsActionPending(false),
++    );
+   };
+ 
+   const runEverything = async () => {
+diff --git a/apps/web/src/components/sidebar/UpdateEverythingDialog.tsx b/apps/web/src/components/sidebar/UpdateEverythingDialog.tsx
+index 06786180..d1cdf6e7 100644
+--- a/apps/web/src/components/sidebar/UpdateEverythingDialog.tsx
++++ b/apps/web/src/components/sidebar/UpdateEverythingDialog.tsx
+@@ -95,6 +95,7 @@ const APP_LABELS = {
+   "this-app": msg("This app"),
+   server: msg("Server"),
+   "desktop-app": msg("Desktop app"),
++  "machines-hub": msg("Machines hub"),
+ } as const;
+ 
+ function UpdateEverythingDialogContent({
+@@ -218,7 +219,7 @@ function UpdateEverythingDialogContent({
+                 </div>
+                 {updating.map((row) => (
+                   <div
+-                    key={row.environmentId ?? "this-app"}
++                    key={row.rowKey ?? row.environmentId ?? "this-app"}
+                     role="row"
+                     className="col-span-full grid grid-cols-subgrid border-b border-border/50 py-1.5 last:border-b-0"
+                   >
+@@ -271,7 +272,7 @@ function UpdateEverythingDialogContent({
+                 <CollapsiblePanel>
+                   <div className="grid grid-cols-[minmax(0,max-content)_1fr] gap-x-3 gap-y-0.5 pt-1.5 ps-4.5 text-muted-foreground text-xs">
+                     {skipped.map((row) => (
+-                      <Fragment key={row.environmentId ?? "this-app"}>
++                      <Fragment key={row.rowKey ?? row.environmentId ?? "this-app"}>
+                         <span className="max-w-32 min-w-0">
+                           <MiddleTruncate value={row.label} />
+                         </span>
+diff --git a/apps/web/src/components/sidebar/updateEverything.logic.ts b/apps/web/src/components/sidebar/updateEverything.logic.ts
+index f9acdb94..87bdfd24 100644
+--- a/apps/web/src/components/sidebar/updateEverything.logic.ts
++++ b/apps/web/src/components/sidebar/updateEverything.logic.ts
+@@ -816,12 +816,18 @@ export function collectUpdateEverythingResult(
+       readonly outcome: ServerUpdateOutcome;
+     }>;
+     readonly providers: ReadonlyArray<ProviderUpdateRunOutcome>;
++    readonly hub?:
++      | { readonly status: "updated"; readonly label: string }
++      | { readonly status: "failed"; readonly label: string; readonly message: string }
++      | null;
+   },
+   m: M,
+ ): UpdateEverythingResult {
+   return {
+     localVersion: input.localVersion,
+-    updatedServers: input.servers.filter(({ outcome }) => outcome.status === "updated").length,
++    updatedServers:
++      input.servers.filter(({ outcome }) => outcome.status === "updated").length +
++      (input.hub?.status === "updated" ? 1 : 0),
+     updatedProviders: countUpdatedProviders(input.providers),
+     restarting: [],
+     failures: [
+@@ -829,6 +835,7 @@ export function collectUpdateEverythingResult(
+       ...input.servers.flatMap(({ label, outcome }) =>
+         outcome.status === "failed" ? [`${label}: ${outcome.message}`] : [],
+       ),
++      ...(input.hub?.status === "failed" ? [`${input.hub.label}: ${input.hub.message}`] : []),
+       ...input.providers.flatMap((outcome) => (outcome.status === "failed" ? [outcome.line] : [])),
+     ],
+   };
+@@ -898,12 +905,17 @@ export interface UpdateEverythingPlan {
+     readonly candidates: ReadonlyArray<{ readonly driver: ProviderDriverKind }>;
+   }>;
+   readonly skipped: ReadonlyArray<SkippedMachine>;
++  readonly hub?:
++    | { readonly kind: "update"; readonly label: string }
++    | { readonly kind: "skipped"; readonly label: string; readonly reason: string }
++    | null;
+ }
+ 
+ export interface UpdateEverythingRow {
++  readonly rowKey?: string;
+   readonly environmentId: EnvironmentId | null;
+   readonly label: string;
+-  readonly app: "this-app" | "server" | "desktop-app" | null;
++  readonly app: "this-app" | "server" | "desktop-app" | "machines-hub" | null;
+   readonly skipped: string | null;
+   readonly providers: ReadonlyArray<string>;
+ }
+@@ -1143,13 +1155,37 @@ export function describeUpdateEverything(
+     update(machine.environmentId, machine.label, { skipped: machine.reason });
+   }
+ 
++  const allRows: UpdateEverythingRow[] = Array.from(rows.values());
++  if (plan.hub) {
++    allRows.push(
++      plan.hub.kind === "update"
++        ? {
++            rowKey: "relay-machines-hub",
++            environmentId: null,
++            label: plan.hub.label,
++            app: "machines-hub",
++            skipped: null,
++            providers: [],
++          }
++        : {
++            rowKey: "relay-machines-hub",
++            environmentId: null,
++            label: plan.hub.label,
++            app: null,
++            skipped: plan.hub.reason,
++            providers: [],
++          },
++    );
++  }
++
+   const providerCount = drivers.size;
++  const hubUpdates = plan.hub?.kind === "update" ? 1 : 0;
+   const summary =
+     updateTargetsSentence(
+       "update",
+       {
+         app: Boolean(plan.localVersion),
+-        servers: plan.servers.length,
++        servers: plan.servers.length + hubUpdates,
+         providers: providerCount,
+         providerMachines: plan.providerMachines.length,
+       },
+@@ -1163,6 +1199,6 @@ export function describeUpdateEverything(
+       plan.servers.find((server) => server.selfUpdate !== "desktop-managed")?.targetVersion ??
+       null,
+     providerCount,
+-    rows: Array.from(rows.values()),
++    rows: allRows,
+   };
+ }
+diff --git a/apps/web/src/components/sidebar/useUpdateEverything.ts b/apps/web/src/components/sidebar/useUpdateEverything.ts
+index 57b95148..6fe193d0 100644
+--- a/apps/web/src/components/sidebar/useUpdateEverything.ts
++++ b/apps/web/src/components/sidebar/useUpdateEverything.ts
+@@ -20,6 +20,11 @@ import {
+ } from "@t3tools/client-runtime/provider-update-all";
+ import { useProviderUpdates } from "../ProviderUpdatesAction";
+ import { canUpdateServer, type ServerUpdateOutcome, useServerUpdate } from "../ServerUpdateAction";
++import {
++  type RelayHubUpdateOutcome,
++  runRelayHubUpdate,
++  useRelayHubUpdate,
++} from "./hubUpdate";
+ import {
+   type ChannelSwitchRelease,
+   closeFinishedUpdateRun,
+@@ -116,6 +121,10 @@ export function useUpdateEverything(
+   const providerUpdates = useProviderUpdates();
+   // A track switch moves app and servers only; provider updates stay a separate choice.
+   const providers = channelSwitch ? { machines: [], updateAll: async () => [] } : providerUpdates;
++  const hubUpdate = useRelayHubUpdate(
++    channelSwitch ? null : localUpdateVersion,
++    lookUpNewest,
++  );
+   const updateServer = useServerUpdate();
+   const stageServerUpdate = useAtomCommand(serverEnvironment.stageServerUpdate, {
+     reportFailure: false,
+@@ -128,14 +137,19 @@ export function useUpdateEverything(
+       servers: moving,
+       skipped,
+       providerMachines: providers.machines,
++      hub: hubUpdate.plan,
+     },
+     resolve,
+   );
+ 
+   return {
+-    hasUpdates: servers.length > 0 || providers.machines.length > 0,
++    hasUpdates:
++      servers.length > 0 ||
++      providers.machines.length > 0 ||
++      hubUpdate.plan?.kind === "update",
+     hasRefusedServer: hasRefusal,
+     machines,
++    refreshHub: hubUpdate.refresh,
+     ...view,
+     restarts,
+     run: async ({
+@@ -201,6 +215,14 @@ export function useUpdateEverything(
+         { outcomes: ProviderUpdateRunOutcome[]; failure: string | null }
+       >();
+       const finishedServers: Array<{ label: string; outcome: ServerUpdateOutcome }> = [];
++      let hubOutcome: RelayHubUpdateOutcome | null = null;
++      const hubPlan = hubUpdate.plan?.kind === "update" ? hubUpdate.plan : null;
++      const hubPromise = hubPlan
++        ? runRelayHubUpdate(hubPlan).then((result) => {
++            hubOutcome = result;
++            return result;
++          })
++        : Promise.resolve(null);
+       try {
+         const outcome = await runUpdateEverything({
+           prepareLocal: () =>
+@@ -276,6 +298,7 @@ export function useUpdateEverything(
+           waitForServerHandoff: (server, finished) =>
+             waitForServerUpdateHandoff(server.environmentId, finished),
+         });
++        await hubPromise;
+         const result = (finished: ReadonlyArray<{ label: string; outcome: ServerUpdateOutcome }>) =>
+           collectUpdateEverythingResult(
+             {
+@@ -283,6 +306,7 @@ export function useUpdateEverything(
+               localFailures,
+               servers: finished,
+               providers: outcome.providers,
++              hub: hubOutcome,
+             },
+             resolve,
+           );

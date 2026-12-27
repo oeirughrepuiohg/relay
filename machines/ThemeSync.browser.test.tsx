@@ -282,3 +282,30 @@ it("offers an inline Set up hub button when hub setup IPC is available and uncon
   await setupButton.click();
   await expect.element(page.getByRole("button", { name: "Host hub on this device" })).toBeVisible();
 });
+
+it("offers an inline Update hub button when the hub does not support theme syncing yet", async () => {
+  const hub = makeFakeHub({ enabled: false });
+  let updated = false;
+  const hubUpdate = vi.fn(async () => {
+    updated = true;
+    return JSON.stringify({ ok: true, message: "Updated Machines hub to 0.3.0." });
+  });
+  window.relayMachines = {
+    snapshot: async () => "[]",
+    themePull: vi.fn(async () =>
+      updated ? hub.bridge.themePull() : JSON.stringify({ status: "unsupported" }),
+    ),
+    themePush: hub.bridge.themePush,
+    hubUpdate,
+  };
+  stopSync = startRelayThemeSync();
+
+  await using screen = await render(<ThemeSyncRow />);
+  const updateButton = screen.getByRole("button", { name: "Update hub" });
+  await expect.element(updateButton).toBeVisible();
+  await updateButton.click();
+  expect(hubUpdate).toHaveBeenCalledWith("{}");
+  await expect
+    .element(screen.getByRole("switch", { name: "Sync theme across machines" }))
+    .not.toBeDisabled();
+});

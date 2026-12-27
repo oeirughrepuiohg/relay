@@ -1,6 +1,7 @@
 import { T, useGT } from "gt-react";
 import {
   ActivityIcon,
+  ArrowUpCircleIcon,
   CheckIcon,
   CopyIcon,
   ExternalLinkIcon,
@@ -16,6 +17,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
 import { ensureLocalApi } from "~/localApi";
+import { notifyRelayHubStatusChanged } from "../sidebar/hubUpdate";
 import { notifyMachineFeedChanged } from "../sidebar/RelayMachines";
 import { Button } from "../ui/button";
 import {
@@ -71,6 +73,11 @@ export type HubStatusPayload = {
   readonly machinesCount: number | null;
   readonly alertsCount: number | null;
   readonly themeSync: boolean | null;
+  readonly serviceVersion?: string | null;
+  readonly bundledVersion?: string | null;
+  readonly updateAvailable?: boolean;
+  readonly canSelfUpdate?: boolean;
+  readonly installMode?: string | null;
   readonly isHostedHere: boolean;
   readonly localHub: LocalHubStatus;
 };
@@ -120,6 +127,7 @@ function openExternalUrl(url: string): void {
 function notifyHubChanged(): void {
   notifyMachineFeedChanged();
   refreshRelayThemeSync();
+  notifyRelayHubStatusChanged();
 }
 
 function platformServiceLabel(platform: string): string {
@@ -353,6 +361,33 @@ export function HubSetupDialog({
     }
   }
 
+  async function handleUpdateHub() {
+    const api = window.relayMachines;
+    if (!api?.hubUpdate) return;
+    setBusyAction("update");
+    setError(null);
+    try {
+      const result = JSON.parse(await api.hubUpdate("{}")) as HubActionResult;
+      if (result.status) {
+        applyStatus(result.status);
+      }
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      notifyHubChanged();
+      toastManager.add({
+        type: "success",
+        title: gt`Machines hub updated`,
+        description: result.message,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : gt`Could not update Machines hub.`);
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function handleReporterToggle(enable: boolean) {
     const api = window.relayMachines;
     if (!api?.hubInstallReporter || !api?.hubUninstallReporter) return;
@@ -459,6 +494,9 @@ export function HubSetupDialog({
                             : gt`${{ count: status.machinesCount }} machines`
                         }`
                       : ""}
+                    {status.reachable && status.serviceVersion
+                      ? ` · v${status.serviceVersion}`
+                      : ""}
                     {status.reachable && status.themeSync ? ` · ${gt`Theme sync ready`}` : ""}
                   </p>
                   {!status.reachable && status.error ? (
@@ -468,6 +506,17 @@ export function HubSetupDialog({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                {status.reachable && status.updateAvailable && window.relayMachines?.hubUpdate ? (
+                  <Button
+                    size="xs"
+                    variant="default"
+                    disabled={busy}
+                    onClick={() => void handleUpdateHub()}
+                  >
+                    <ArrowUpCircleIcon className="size-3" />
+                    {busyAction === "update" ? gt`Updating hub…` : gt`Update hub`}
+                  </Button>
+                ) : null}
                 {status.dashboardUrl && status.reachable ? (
                   <Button
                     size="xs"
@@ -823,6 +872,7 @@ export function HubSettingsSection({ initialOpen = false }: { readonly initialOp
   const [status, setStatus] = useState<HubStatusPayload | null>(null);
   const [dialogOpen, setDialogOpen] = useState(initialOpen);
   const [copiedMcp, setCopiedMcp] = useState(false);
+  const [updatingHub, setUpdatingHub] = useState(false);
 
   const { copyToClipboard: copyMcp } = useCopyToClipboard({
     onCopy: () => {
@@ -832,6 +882,38 @@ export function HubSettingsSection({ initialOpen = false }: { readonly initialOp
     },
     onError: () => toastManager.add({ type: "error", title: gt`Could not copy MCP URL` }),
   });
+
+  async function handleQuickUpdate() {
+    const api = window.relayMachines;
+    if (!api?.hubUpdate || updatingHub) return;
+    setUpdatingHub(true);
+    try {
+      const result = JSON.parse(await api.hubUpdate("{}")) as HubActionResult;
+      if (result.status) setStatus(result.status);
+      if (!result.ok) {
+        toastManager.add({
+          type: "error",
+          title: gt`Could not update Machines hub`,
+          description: result.error,
+        });
+        return;
+      }
+      notifyHubChanged();
+      toastManager.add({
+        type: "success",
+        title: gt`Machines hub updated`,
+        description: result.message,
+      });
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not update Machines hub`,
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setUpdatingHub(false);
+    }
+  }
 
   useEffect(() => {
     if (initialOpen) setDialogOpen(true);
@@ -921,6 +1003,17 @@ export function HubSettingsSection({ initialOpen = false }: { readonly initialOp
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            {connected && status.updateAvailable && window.relayMachines?.hubUpdate ? (
+              <Button
+                size="xs"
+                variant="default"
+                disabled={updatingHub}
+                onClick={() => void handleQuickUpdate()}
+              >
+                <ArrowUpCircleIcon className="size-3" />
+                {updatingHub ? gt`Updating…` : gt`Update hub`}
+              </Button>
+            ) : null}
             {connected && status.dashboardUrl ? (
               <Button
                 size="xs"

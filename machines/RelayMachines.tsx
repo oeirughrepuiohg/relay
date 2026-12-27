@@ -54,6 +54,8 @@ export type Machine = {
   ssh?: { host: string; username: string | null; port: number | null } | null;
   ips?: string[] | null;
   source?: "hub" | "tailscale";
+  description?: string | null;
+  tags?: string[] | null;
   name: string;
   hostname?: string | null;
   os: string | null;
@@ -79,6 +81,7 @@ declare global {
       hubControlLocal?: (action: string) => Promise<string>;
       hubInstallReporter?: (url: string) => Promise<string>;
       hubUninstallReporter?: () => Promise<string>;
+      hubUpdate?: (payload?: string) => Promise<string>;
     };
   }
 }

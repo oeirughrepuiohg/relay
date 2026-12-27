@@ -125,6 +125,14 @@ function machineUrgency(machine: Machine | undefined): number {
   return machine.alerts.some((a) => a.level === "critical") ? 2 : machine.alerts.length > 0 ? 1 : 0;
 }
 
+function isMonitoredHubServer(device: Machine): boolean {
+  if (device.source !== "hub") return false;
+  return (device.tags ?? []).some((tag) => {
+    const normalized = tag.trim().toLowerCase();
+    return normalized === "server" || normalized === "always-on";
+  });
+}
+
 function ramPercent(machine: Machine): number | null {
   if (machine.ram == null || machine.ram <= 0 || machine.available == null) return null;
   const used = Math.max(0, machine.ram - machine.available);
@@ -1357,15 +1365,23 @@ export function MachinesUnifiedView({
   });
 
   const extraMonitoredRows = isReady
-    ? associated.filter(
-        ({ saved, ambiguous, choice, device }) =>
-          !saved && (ambiguous || choice === monitorOnly || device.alerts.length > 0),
-      )
+    ? associated
+        .filter(
+          ({ saved, ambiguous, choice, device }) =>
+            !saved &&
+            (ambiguous ||
+              choice === monitorOnly ||
+              device.alerts.length > 0 ||
+              isMonitoredHubServer(device)),
+        )
+        .sort((a, b) => machineUrgency(b.device) - machineUrgency(a.device))
     : [];
+  const extraMonitoredIds = new Set(extraMonitoredRows.map(({ device }) => device.id));
 
   const discoveredUnconnected = isReady
     ? associated.filter(
-        ({ saved, ambiguous, choice }) => !saved && !ambiguous && choice !== monitorOnly,
+        ({ saved, ambiguous, choice, device }) =>
+          !saved && !ambiguous && choice !== monitorOnly && !extraMonitoredIds.has(device.id),
       )
     : [];
   const discoveredOnlineCount = discoveredUnconnected.filter(({ device }) => device.online).length;
@@ -1636,47 +1652,92 @@ export function MachinesUnifiedView({
             );
           })}
 
-          {extraMonitoredRows.map(({ device, choice, ambiguous }) => (
-            <div key={device.id || device.name}>
-              <div className="flex flex-wrap items-center gap-3 px-3 py-3 sm:px-4">
-                <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/60 text-muted-foreground">
-                  <ServerIcon className="size-4" />
-                  <span
-                    className={cn(
-                      "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card",
-                      device.alerts.length > 0
-                        ? "bg-warning"
-                        : device.online
-                          ? "bg-success"
-                          : "bg-muted-foreground/45",
-                    )}
-                  />
-                </span>
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="truncate text-sm font-semibold text-foreground">
-                      {device.name}
-                    </span>
-                    <span className="inline-flex items-center rounded-full border border-border/70 bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground">
-                      {choice === monitorOnly ? gt`Monitor only` : gt`Monitored`}
-                    </span>
+          {extraMonitoredRows.map(({ device, choice, ambiguous }) => {
+            const rowKey = `monitored:${device.id || device.name}`;
+            const inlinePicker = ambiguous || choice === monitorOnly;
+            const monitoredExpanded = expandedIds.has(rowKey);
+            return (
+              <div key={device.id || device.name}>
+                <div
+                  className={cn(
+                    "flex flex-wrap items-center gap-3 px-3 py-3 sm:px-4",
+                    !inlinePicker && "cursor-pointer transition-colors hover:bg-muted/35",
+                  )}
+                  onClick={inlinePicker ? undefined : () => toggleExpanded(rowKey)}
+                >
+                  <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/60 text-muted-foreground">
+                    <ServerIcon className="size-4" />
+                    <span
+                      className={cn(
+                        "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card",
+                        device.alerts.length > 0
+                          ? "bg-warning"
+                          : device.online
+                            ? "bg-success"
+                            : "bg-muted-foreground/45",
+                      )}
+                    />
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-sm font-semibold text-foreground">
+                        {device.name}
+                      </span>
+                      <span className="inline-flex items-center rounded-full border border-border/70 bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground">
+                        {choice === monitorOnly ? gt`Monitor only` : gt`Monitored`}
+                      </span>
+                    </div>
+                    <MachineTelemetrySubtext machine={device} />
+                    {ambiguous ? (
+                      <p className="text-xs text-warning-foreground">
+                        <T>
+                          Address matches multiple saved environments. Choose a match or Monitor
+                          only.
+                        </T>
+                      </p>
+                    ) : null}
                   </div>
-                  <MachineTelemetrySubtext machine={device} />
-                  {ambiguous ? (
-                    <p className="text-xs text-warning-foreground">
-                      <T>
-                        Address matches multiple saved environments. Choose a match or Monitor only.
-                      </T>
-                    </p>
-                  ) : null}
+                  <div
+                    className="flex min-w-0 items-center gap-2"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    {inlinePicker ? (
+                      matchPicker(device, choice, ambiguous)
+                    ) : (
+                      <button
+                        type="button"
+                        aria-expanded={monitoredExpanded}
+                        aria-label={
+                          monitoredExpanded
+                            ? gt`Collapse ${{ name: device.name }}`
+                            : gt`Inspect ${{ name: device.name }}`
+                        }
+                        className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                        onClick={() => toggleExpanded(rowKey)}
+                      >
+                        <ChevronRightIcon
+                          className={cn(
+                            "size-3.5 transition-transform",
+                            monitoredExpanded && "rotate-90",
+                          )}
+                        />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex min-w-0 items-center gap-2">
-                  {matchPicker(device, choice, ambiguous)}
-                </div>
+                <MachineInlineAlerts machine={device} />
+                {!inlinePicker && monitoredExpanded ? (
+                  <div className="border-t border-border/50 bg-muted/25 px-3 py-2 text-xs text-muted-foreground sm:px-4">
+                    {device.description ? <p className="pb-2">{device.description}</p> : null}
+                    <div className="flex flex-wrap items-center justify-between gap-2 py-1">
+                      <span>{gt`Environment match · ${{ name: device.name }}`}</span>
+                      {matchPicker(device, choice, false)}
+                    </div>
+                  </div>
+                ) : null}
               </div>
-              <MachineInlineAlerts machine={device} />
-            </div>
-          ))}
+            );
+          })}
 
           <AccessClientsSettings
             newestLink={newestLink}

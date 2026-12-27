@@ -11,11 +11,14 @@ Only tailnet nodes owned by allowed logins may connect (default: the hub node's 
 
 from __future__ import annotations
 
+import asyncio
 import html
 import importlib.util
 import json
 import logging
 import os
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -27,7 +30,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from . import server, tailnet
+from . import server, tailnet, updater
 from .health import ALWAYS_ON_TAG
 from .store import HarnessError
 from .theme_sync import (
@@ -40,6 +43,8 @@ from .theme_sync import (
 log = logging.getLogger("relay-machines.hub")
 mcp, store, health = server.mcp, server.store, server.health
 theme_sync = ThemeSyncStore(store.path.parent)
+_active_server: uvicorn.Server | None = None
+_restart_requested = False
 
 
 def _locate_report_script() -> Path | None:
@@ -132,6 +137,10 @@ async def health_route(request: Request) -> Response:
             "ok": True,
             "service": "relay-machines",
             "version": 1,
+            "package_version": updater.installed_version(),
+            "install_mode": updater.install_mode(),
+            "can_self_update": updater.can_self_update(),
+            "updating": updater.is_updating(),
             "hub_device": info.get("name"),
             "hub_dns": info.get("dns_name"),
             "self_device": self_device,
@@ -141,6 +150,47 @@ async def health_route(request: Request) -> Response:
         },
         headers={"Cache-Control": "no-store"},
     )
+
+
+def _schedule_server_restart(delay_seconds: float = 0.3) -> None:
+    global _restart_requested
+    _restart_requested = True
+
+    def _trigger() -> None:
+        time.sleep(delay_seconds)
+        if _active_server is not None:
+            _active_server.should_exit = True
+
+    threading.Thread(target=_trigger, daemon=True).start()
+
+
+@mcp.custom_route("/update", methods=["POST"])
+async def update_route(request: Request) -> Response:
+    """Self-update the hub package from the official Relay repository and restart in place."""
+    raw = await request.body()
+    ref: str | None = None
+    if raw:
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            return JSONResponse({"ok": False, "error": "invalid json"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "error": "expected json object"}, 400)
+        raw_ref = body.get("ref")
+        if raw_ref is not None and not isinstance(raw_ref, str):
+            return JSONResponse({"ok": False, "error": "ref must be a string"}, 400)
+        ref = raw_ref
+    try:
+        result = await asyncio.to_thread(updater.perform_update, ref)
+    except updater.UpdateInProgressError as exc:
+        return JSONResponse({"ok": False, "error": str(exc), "updating": True}, 409)
+    except updater.UpdateError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, 400)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("hub update failed")
+        return JSONResponse({"ok": False, "error": str(exc)}, 500)
+    _schedule_server_restart()
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @mcp.custom_route("/report.py", methods=["GET"])
@@ -187,6 +237,8 @@ async def machines(request: Request) -> Response:
                     "port": device.get("ssh_port")} if ipv4 else None,
             "dns": peer["dns_name"] if peer else None,
             "name": name, "os": view["os"], "online": view["online"],
+            "description": device.get("description") or None,
+            "tags": list(device.get("tags") or []),
             "last_report": view["last_report"], "hostname": rep.get("hostname"),
             "load": load[0] if load else None, "ram": memory.get("total_gb"),
             "available": memory.get("available_gb"),
@@ -470,4 +522,19 @@ def run(host: str | None = None, port: int | None = None) -> None:
     threading.Thread(target=_watchdog, daemon=True).start()
     if _self_report_enabled():
         threading.Thread(target=_self_reporter_loop, daemon=True).start()
-    uvicorn.run(TailnetGuard(app, logins), host=bind_host, port=bind_port, log_level="warning")
+    global _active_server, _restart_requested
+    _restart_requested = False
+    config = uvicorn.Config(TailnetGuard(app, logins), host=bind_host, port=bind_port, log_level="warning")
+    server_obj = uvicorn.Server(config)
+    _active_server = server_obj
+    try:
+        server_obj.run()
+    finally:
+        _active_server = None
+    if _restart_requested:
+        log.info("restarting relay-machines hub after self-update")
+        cmd = [sys.executable, "-m", "relay_machines", *sys.argv[1:]]
+        if sys.platform != "win32":
+            os.execv(sys.executable, cmd)
+        subprocess.Popen(cmd, close_fds=True)
+        sys.exit(0)

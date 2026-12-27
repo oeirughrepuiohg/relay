@@ -66,6 +66,11 @@ def main(argv: list[str] | None = None) -> None:
     p_unrep.add_argument("--data-dir", default=None, help="Data directory")
     p_unrep.add_argument("--json", action="store_true", help="Output JSON")
 
+    p_update = sub.add_parser("update", help="Update the hub package to the latest release")
+    p_update.add_argument("--ref", default=None, help="Optional git tag or branch ref (defaults to main)")
+    p_update.add_argument("--data-dir", default=None, help="Data directory")
+    p_update.add_argument("--json", action="store_true", help="Output JSON")
+
     parsed = parser.parse_args(args_in)
     data_dir = Path(parsed.data_dir).expanduser() if getattr(parsed, "data_dir", None) else None
 
@@ -99,6 +104,17 @@ def main(argv: list[str] | None = None) -> None:
             result = service_ctl.install_reporter(parsed.hub, data_dir=data_dir)
         elif parsed.command == "uninstall-reporter":
             result = service_ctl.uninstall_reporter(data_dir=data_dir)
+        elif parsed.command == "update":
+            from . import updater
+
+            result = updater.perform_update(ref=parsed.ref)
+            st = service_ctl.hub_status(data_dir=data_dir)
+            if st.get("installed") and st.get("running"):
+                service_ctl.stop_hub(data_dir=data_dir)
+                service_ctl.start_hub(data_dir=data_dir)
+                result["restarted"] = True
+            else:
+                result["restarting"] = False
         else:
             parser.error(f"unknown command: {parsed.command}")
             return

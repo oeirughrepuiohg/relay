@@ -7,6 +7,7 @@ import {
   clearMachinesConfig,
   discoverTailscaleMachines,
   invalidateMachineSnapshotCache,
+  isHubUpdateAvailable,
   normalizeHubUrl,
   probeHub,
   readMachinesConfig,
@@ -15,6 +16,8 @@ import {
   type DiscoveredHub,
   type HubProbeResult,
 } from "./machineFeed.ts";
+
+const BUNDLED_HUB_FALLBACK_VERSION = "0.3.0";
 
 const REPO_HUB_SPEC =
   "git+https://github.com/oeirughrepuiohg/relay.git#subdirectory=machines/service";
@@ -67,6 +70,11 @@ export type HubStatusPayload = {
   machinesCount: number | null;
   alertsCount: number | null;
   themeSync: boolean | null;
+  serviceVersion: string | null;
+  bundledVersion: string | null;
+  updateAvailable: boolean;
+  canSelfUpdate: boolean;
+  installMode: string | null;
   isHostedHere: boolean;
   localHub: LocalHubStatus;
 };
@@ -153,6 +161,19 @@ function resolveBundledHubSource(): string | null {
     }
   }
   return null;
+}
+
+async function readBundledHubVersion(): Promise<string> {
+  const dir = resolveBundledHubSource();
+  if (!dir) return BUNDLED_HUB_FALLBACK_VERSION;
+  try {
+    const raw = await readFile(join(dir, "pyproject.toml"), "utf8");
+    const match = /^version\s*=\s*"([^"]+)"/m.exec(raw);
+    if (match?.[1]) return match[1].trim();
+  } catch {
+    // Fall back to known version compiled with this build.
+  }
+  return BUNDLED_HUB_FALLBACK_VERSION;
 }
 
 async function findUvBinary(): Promise<string | null> {
@@ -302,13 +323,14 @@ export async function getHubStatus(): Promise<HubStatusPayload> {
   const dataDir = defaultHubDataDir();
   const bundledSource = resolveBundledHubSource() !== null;
 
-  const [config, cliStatus, selfTs, uvBin, py10, reporterFlag] = await Promise.all([
+  const [config, cliStatus, selfTs, uvBin, py10, reporterFlag, bundledVersion] = await Promise.all([
     readMachinesConfig().catch(() => null),
     queryLocalHubCliStatus(dataDir),
     readSelfTailscaleNode(),
     findUvBinary(),
     findSystemPython(10),
     isReporterInstalledLocal(dataDir),
+    readBundledHubVersion(),
   ]);
 
   let probe: HubProbeResult | null = null;
@@ -378,6 +400,16 @@ export async function getHubStatus(): Promise<HubStatusPayload> {
     : normalizedConfig?.baseUrl ?? null;
   const host = probe?.ok ? probe.host : normalizedConfig?.host ?? null;
 
+  const isHostedHere =
+    installed ||
+    hostMatchesSelf(host, { ip: tsIp, name: tsName, dns: tsDns });
+  const serviceVersion = probe?.ok ? (probe.packageVersion ?? null) : null;
+  const themeSync = probe?.ok ? probe.themeSync : null;
+  const reachable = probe?.ok === true;
+  const canSelfUpdate = isHostedHere
+    ? installed && existsSync(venvPythonPath(dataDir))
+    : Boolean(probe?.ok && probe.canSelfUpdate === true);
+
   return {
     configured: config !== null,
     configUrl: config?.url ?? null,
@@ -385,16 +417,24 @@ export async function getHubStatus(): Promise<HubStatusPayload> {
     dashboardUrl: baseUrl ? `${baseUrl}/` : null,
     mcpUrl: baseUrl ? `${baseUrl}/mcp` : null,
     host,
-    reachable: probe?.ok === true,
+    reachable,
     error: probe && !probe.ok ? probe.error : null,
     hubDevice: probe?.ok ? probe.hubDevice : null,
     selfDevice: probe?.ok ? probe.selfDevice : null,
     machinesCount: probe?.ok ? probe.machinesCount : null,
     alertsCount: probe?.ok ? probe.alertsCount : null,
-    themeSync: probe?.ok ? probe.themeSync : null,
-    isHostedHere:
-      installed ||
-      hostMatchesSelf(host, { ip: tsIp, name: tsName, dns: tsDns }),
+    themeSync,
+    serviceVersion,
+    bundledVersion,
+    updateAvailable: isHubUpdateAvailable({
+      reachable,
+      themeSync,
+      serviceVersion,
+      bundledVersion,
+    }),
+    canSelfUpdate,
+    installMode: probe?.ok ? (probe.installMode ?? null) : null,
+    isHostedHere,
     localHub,
   };
 }
@@ -535,6 +575,162 @@ export async function controlLocalHub(
     return {
       ok: false,
       error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+async function waitForHubRestart(url: string, timeoutMs = 25_000): Promise<HubProbeResult | null> {
+  const deadline = Date.now() + timeoutMs;
+  // Give the old process a brief beat to exit before polling for the restarted hub.
+  await new Promise((resolve) => setTimeout(resolve, 1_200));
+  while (Date.now() < deadline) {
+    const probed = await probeHub(url, 2_500);
+    if (probed.ok) return probed;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+  }
+  return null;
+}
+
+export async function updateHub(options: {
+  targetRef?: string | null;
+} = {}): Promise<HubActionResult> {
+  const current = await getHubStatus();
+  if (!current.configured && !current.localHub.installed) {
+    return { ok: false, error: "No Machines hub is configured." };
+  }
+
+  // Local hub: upgrade directly from the bundled hub source (or repo) and restart the local service.
+  if (current.isHostedHere && current.localHub.installed) {
+    const dataDir = current.localHub.dataDir;
+    const venvPy = venvPythonPath(dataDir);
+    if (!existsSync(venvPy)) {
+      return { ok: false, error: "Local hub environment is missing. Reinstall from Manage hub." };
+    }
+    const uvBin = await findUvBinary();
+    const source = resolveBundledHubSource() ?? REPO_HUB_SPEC;
+    try {
+      if (uvBin) {
+        await execFileAsync(
+          uvBin,
+          [
+            "pip",
+            "install",
+            "--python",
+            venvPy,
+            "--upgrade",
+            "--reinstall-package",
+            "relay-machines",
+            source,
+          ],
+          300_000,
+        );
+      } else {
+        await execFileAsync(venvPy, ["-m", "pip", "install", "--upgrade", source], 300_000);
+        await execFileAsync(
+          venvPy,
+          ["-m", "pip", "install", "--no-deps", "--force-reinstall", source],
+          300_000,
+        );
+      }
+      await execFileAsync(
+        venvPy,
+        ["-m", "relay_machines", "stop", "--data-dir", dataDir, "--json"],
+        30_000,
+      ).catch(() => undefined);
+      await execFileAsync(
+        venvPy,
+        ["-m", "relay_machines", "start", "--data-dir", dataDir, "--json"],
+        30_000,
+      );
+      if (current.localHub.reporterInstalled && current.baseUrl) {
+        await execFileAsync(
+          venvPy,
+          ["-m", "relay_machines", "install-reporter", "--hub", current.baseUrl, "--data-dir", dataDir, "--json"],
+          45_000,
+        ).catch(() => undefined);
+      }
+      invalidateMachineSnapshotCache();
+      const status = await getHubStatus();
+      if (!status.reachable) {
+        return {
+          ok: false,
+          error: `Hub updated but did not respond yet. Check logs at ${status.localHub.logPath}.`,
+          status,
+        };
+      }
+      return {
+        ok: true,
+        status,
+        message: status.serviceVersion
+          ? `Updated local Machines hub to ${status.serviceVersion}.`
+          : "Updated local Machines hub.",
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  // Remote hub: ask its authenticated POST /update endpoint to self-update and restart.
+  if (!current.baseUrl || !current.reachable) {
+    return {
+      ok: false,
+      error: current.error || "Machines hub is not reachable.",
+      status: current,
+    };
+  }
+  try {
+    const resp = await fetch(`${current.baseUrl}/update`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(options.targetRef ? { ref: options.targetRef } : {}),
+      redirect: "error",
+      signal: AbortSignal.timeout(180_000),
+    });
+    if (resp.status === 404 || resp.status === 405) {
+      return {
+        ok: false,
+        error:
+          "This Machines hub predates remote self-updates. Update it once on that host to enable automatic updates.",
+        status: current,
+      };
+    }
+    const body = (await resp.json().catch(() => null)) as
+      | { ok?: boolean; error?: string; version?: string; restarting?: boolean }
+      | null;
+    if (!resp.ok || !body?.ok) {
+      return {
+        ok: false,
+        error: body?.error || `Hub update failed (HTTP ${resp.status}).`,
+        status: current,
+      };
+    }
+    if (body.restarting) {
+      await waitForHubRestart(current.baseUrl);
+    }
+    invalidateMachineSnapshotCache();
+    const status = await getHubStatus();
+    if (!status.reachable) {
+      return {
+        ok: false,
+        error: "Hub update succeeded, but the hub has not come back online yet.",
+        status,
+      };
+    }
+    return {
+      ok: true,
+      status,
+      message: status.serviceVersion
+        ? `Updated Machines hub to ${status.serviceVersion}.`
+        : "Updated Machines hub.",
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+      status: current,
     };
   }
 }

@@ -422,3 +422,164 @@ it("discovers and connects to a hub from the embedded Machines hub setup dialog"
     vi.unstubAllGlobals();
   }
 });
+
+it("shows monitored hub servers in the list without double-counting them in Add machine", async () => {
+  const setEnabled = vi.fn();
+  const hubUpdate = vi.fn(async () =>
+    JSON.stringify({
+      ok: true,
+      message: "Updated Machines hub to 0.3.0.",
+      status: {
+        configured: true,
+        configUrl: "http://100.100.156.42:8765/machines",
+        baseUrl: "http://100.100.156.42:8765",
+        dashboardUrl: "http://100.100.156.42:8765/",
+        mcpUrl: "http://100.100.156.42:8765/mcp",
+        host: "100.100.156.42:8765",
+        reachable: true,
+        error: null,
+        hubDevice: "debian-stick",
+        selfDevice: "studio",
+        machinesCount: 2,
+        alertsCount: 1,
+        themeSync: true,
+        serviceVersion: "0.3.0",
+        bundledVersion: "0.3.0",
+        updateAvailable: false,
+        canSelfUpdate: true,
+        isHostedHere: false,
+        localHub: {
+          platform: "darwin",
+          installed: false,
+          running: false,
+          healthy: false,
+          host: null,
+          port: 8765,
+          url: null,
+          machinesUrl: null,
+          mcpUrl: null,
+          dataDir: "/tmp/relay-machines",
+          logPath: "/tmp/relay-machines/logs/hub.log",
+          reporterInstalled: false,
+          tailscaleAvailable: true,
+          tailscaleIp: "100.64.0.10",
+          tailscaleName: "studio",
+          tailscaleDns: "studio.tail.example",
+          uvAvailable: true,
+          pythonAvailable: true,
+          pythonVersion: "3.13.0",
+          canInstall: true,
+          bundledSource: true,
+        },
+      },
+    }),
+  );
+  vi.stubGlobal("desktopBridge", { getLocalEnvironmentEnabled: () => true });
+  vi.stubGlobal("relayMachines", {
+    snapshot: async () =>
+      JSON.stringify([
+        {
+          id: "hub-dns",
+          name: "debian-stick",
+          source: "hub",
+          description: "DNS server, always on",
+          tags: ["always-on", "server"],
+          os: "Debian GNU/Linux 13 (trixie)",
+          online: true,
+          last_report: "2m ago",
+          ssh: { host: "100.100.156.42", username: "root", port: 22 },
+          alerts: [],
+        },
+        {
+          id: "hub-nvr",
+          name: "nvr",
+          source: "hub",
+          description: "frigate + home assistant",
+          tags: ["always-on", "server"],
+          os: "Debian GNU/Linux 13 (trixie)",
+          online: true,
+          last_report: "2m ago",
+          ssh: { host: "100.123.60.37", username: "root", port: 22 },
+          alerts: [
+            {
+              device: "nvr",
+              key: "disk:/mnt/nvr",
+              level: "warning",
+              message: "disk /mnt/nvr 92% full",
+              since: 1,
+            },
+          ],
+        },
+      ]),
+    hubStatus: async () =>
+      JSON.stringify({
+        configured: true,
+        configUrl: "http://100.100.156.42:8765/machines",
+        baseUrl: "http://100.100.156.42:8765",
+        dashboardUrl: "http://100.100.156.42:8765/",
+        mcpUrl: "http://100.100.156.42:8765/mcp",
+        host: "100.100.156.42:8765",
+        reachable: true,
+        error: null,
+        hubDevice: "debian-stick",
+        selfDevice: "studio",
+        machinesCount: 2,
+        alertsCount: 1,
+        themeSync: false,
+        serviceVersion: "0.2.0",
+        bundledVersion: "0.3.0",
+        updateAvailable: true,
+        canSelfUpdate: true,
+        isHostedHere: false,
+        localHub: {
+          platform: "darwin",
+          installed: false,
+          running: false,
+          healthy: false,
+          host: null,
+          port: 8765,
+          url: null,
+          machinesUrl: null,
+          mcpUrl: null,
+          dataDir: "/tmp/relay-machines",
+          logPath: "/tmp/relay-machines/logs/hub.log",
+          reporterInstalled: false,
+          tailscaleAvailable: true,
+          tailscaleIp: "100.64.0.10",
+          tailscaleName: "studio",
+          tailscaleDns: "studio.tail.example",
+          uvAvailable: true,
+          pythonAvailable: true,
+          pythonVersion: "3.13.0",
+          canInstall: true,
+          bundledSource: true,
+        },
+      }),
+    hubUpdate,
+  });
+  try {
+    await using screen = await render(<Machines setEnabled={setEnabled} />);
+    await expect.element(screen.getByText("debian-stick")).toBeVisible();
+    await expect.element(screen.getByText("nvr")).toBeVisible();
+    // No jarring inline Automatic select box on auto-monitored servers.
+    expect(screen.getByRole("combobox", { name: "Environment for nvr" }).query()).toBeNull();
+    // Expanding reveals the environment match picker and description.
+    await screen.getByRole("button", { name: "Inspect debian-stick" }).click();
+    await expect.element(screen.getByText("DNS server, always on")).toBeVisible();
+    await expect
+      .element(screen.getByRole("combobox", { name: "Environment for debian-stick" }))
+      .toBeVisible();
+    // Neither monitored server is double-counted in Add machine -> Discovered on Tailscale.
+    await screen.getByRole("button", { name: "Add machine" }).click();
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    expect(page.getByRole("button", { name: /Connect all online/ }).query()).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    // Quick Update hub button is visible and updates the hub.
+    await expect.element(screen.getByRole("button", { name: "Update hub" })).toBeVisible();
+    await screen.getByRole("button", { name: "Update hub" }).click();
+    expect(hubUpdate).toHaveBeenCalledWith("{}");
+  } finally {
+    localStorage.removeItem("relay:machine-associations:v1");
+    vi.unstubAllGlobals();
+  }
+});

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "relay-machines"
-version = "0.2.0"
+version = "0.3.0"
 description = "Optional Tailscale hub for Relay machine health, alerts, theme sync, and MCP registry."
 readme = "README.md"
 license = { file = "LICENSE" }

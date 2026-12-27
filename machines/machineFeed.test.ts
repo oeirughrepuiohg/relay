@@ -5,7 +5,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { summarizeMachineHealth } from "../../app/machineTray.ts";
 import {
   clearMachinesConfig,
+  comparePackageVersions,
   discoverTailscaleMachines,
+  isHubUpdateAvailable,
   mergeMachines,
   normalizeHubUrl,
   parseTailscaleStatus,
@@ -530,6 +532,9 @@ describe("normalizeHubUrl, probeHub, scanTailnetForHubs, and machines.json I/O",
           machines_count: 3,
           alerts_count: 1,
           theme_sync: true,
+          package_version: "0.3.0",
+          install_mode: "docker",
+          can_self_update: true,
         }),
         { status: 200 },
       );
@@ -543,6 +548,9 @@ describe("normalizeHubUrl, probeHub, scanTailnetForHubs, and machines.json I/O",
       machinesCount: 3,
       alertsCount: 1,
       themeSync: true,
+      packageVersion: "0.3.0",
+      installMode: "docker",
+      canSelfUpdate: true,
     });
 
     const legacyFetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -618,5 +626,43 @@ describe("normalizeHubUrl, probeHub, scanTailnetForHubs, and machines.json I/O",
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("compares hub package versions and detects when an update is needed", () => {
+    expect(comparePackageVersions("0.3.0", "0.2.0")).toBeGreaterThan(0);
+    expect(comparePackageVersions("0.3.0", "0.3.0")).toBe(0);
+    expect(comparePackageVersions("0.2.9", "0.3.0")).toBeLessThan(0);
+    expect(
+      isHubUpdateAvailable({
+        reachable: true,
+        themeSync: null,
+        serviceVersion: null,
+        bundledVersion: "0.3.0",
+      }),
+    ).toBe(true);
+    expect(
+      isHubUpdateAvailable({
+        reachable: true,
+        themeSync: true,
+        serviceVersion: "0.2.0",
+        bundledVersion: "0.3.0",
+      }),
+    ).toBe(true);
+    expect(
+      isHubUpdateAvailable({
+        reachable: true,
+        themeSync: true,
+        serviceVersion: "0.3.0",
+        bundledVersion: "0.3.0",
+      }),
+    ).toBe(false);
+    expect(
+      isHubUpdateAvailable({
+        reachable: false,
+        themeSync: false,
+        serviceVersion: "0.1.0",
+        bundledVersion: "0.3.0",
+      }),
+    ).toBe(false);
   });
 });

@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import report
-from relay_machines import service_ctl, tailnet
+from relay_machines import service_ctl, tailnet, updater
 from relay_machines._lock import file_lock
 
 
@@ -150,6 +152,57 @@ class ReporterTests(unittest.TestCase):
         self.assertIsInstance(snap["memory"], dict)
         self.assertIsInstance(snap["load"], list)
         self.assertIsInstance(snap["collected_at"], int)
+
+
+class UpdaterTests(unittest.TestCase):
+    def test_validate_ref_and_candidate_urls(self) -> None:
+        self.assertEqual(
+            updater.candidate_archive_urls(None),
+            [("refs/heads/main", f"{updater.GITHUB_ARCHIVE_BASE}/refs/heads/main.tar.gz")],
+        )
+        self.assertEqual(
+            updater.candidate_archive_urls("0.1.19-nightly.20261227.6851"),
+            [
+                (
+                    "refs/tags/0.1.19-nightly.20261227.6851",
+                    f"{updater.GITHUB_ARCHIVE_BASE}/refs/tags/0.1.19-nightly.20261227.6851.tar.gz",
+                ),
+                (
+                    "refs/tags/v0.1.19-nightly.20261227.6851",
+                    f"{updater.GITHUB_ARCHIVE_BASE}/refs/tags/v0.1.19-nightly.20261227.6851.tar.gz",
+                ),
+                ("refs/heads/main", f"{updater.GITHUB_ARCHIVE_BASE}/refs/heads/main.tar.gz"),
+            ],
+        )
+        for bad in ("../etc", "refs/heads/main/../../x", "https://evil.test/x", "foo bar", "-bad"):
+            with self.assertRaises(updater.UpdateError):
+                updater.validate_ref(bad)
+
+    def test_extract_service_subdir_filters_and_rejects_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            good_tar = tmp_path / "good.tar.gz"
+            with tarfile.open(good_tar, "w:gz") as tf:
+                for rel, content in (
+                    ("relay-main/README.md", b"root readme"),
+                    ("relay-main/machines/service/pyproject.toml", b'[project]\nname="relay-machines"\nversion="0.3.0"\n'),
+                    ("relay-main/machines/service/relay_machines/hub.py", b"# hub\n"),
+                ):
+                    info = tarfile.TarInfo(rel)
+                    info.size = len(content)
+                    tf.addfile(info, io.BytesIO(content))
+            extracted = updater.extract_service_subdir(good_tar, tmp_path / "out")
+            self.assertTrue((extracted / "pyproject.toml").is_file())
+            self.assertTrue((extracted / "relay_machines" / "hub.py").is_file())
+            self.assertFalse((extracted / "README.md").exists())
+
+            bad_tar = tmp_path / "bad.tar.gz"
+            with tarfile.open(bad_tar, "w:gz") as tf:
+                info = tarfile.TarInfo("relay-main/machines/service/../../escape.txt")
+                info.size = 4
+                tf.addfile(info, io.BytesIO(b"nope"))
+            with self.assertRaises(updater.UpdateError):
+                updater.extract_service_subdir(bad_tar, tmp_path / "out-bad")
 
 
 if __name__ == "__main__":

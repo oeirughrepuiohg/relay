@@ -12,6 +12,8 @@ export type Machine = {
   ssh: { host: string; username: string | null; port: number | null } | null;
   ips?: string[] | null;
   source?: "hub" | "tailscale";
+  description?: string | null;
+  tags?: string[] | null;
   os: string | null;
   online: boolean | null;
   last_report: string | null;
@@ -73,6 +75,10 @@ export type HubProbeResult =
       machinesCount: number;
       alertsCount: number;
       themeSync: boolean | null;
+      packageVersion?: string | null;
+      installMode?: string | null;
+      canSelfUpdate?: boolean;
+      updating?: boolean;
     } & NormalizedHubUrls)
   | {
       ok: false;
@@ -165,6 +171,39 @@ export function invalidateMachineSnapshotCache(): void {
   pending = undefined;
   nextCheck = 0;
   pendingThemePull = undefined;
+}
+
+export function comparePackageVersions(a: string, b: string): number {
+  const parse = (value: string) =>
+    value
+      .trim()
+      .replace(/^v/i, "")
+      .split(/[.-]/)
+      .map((part) => (/^\d+$/.test(part) ? Number.parseInt(part, 10) : part));
+  const pa = parse(a);
+  const pb = parse(b);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i += 1) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va === vb) continue;
+    if (typeof va === "number" && typeof vb === "number") return va - vb;
+    return String(va).localeCompare(String(vb));
+  }
+  return 0;
+}
+
+export function isHubUpdateAvailable(input: {
+  reachable: boolean;
+  themeSync: boolean | null;
+  serviceVersion: string | null;
+  bundledVersion: string | null;
+}): boolean {
+  if (!input.reachable) return false;
+  if (input.themeSync !== true) return true;
+  if (!input.bundledVersion) return false;
+  if (!input.serviceVersion) return true;
+  return comparePackageVersions(input.bundledVersion, input.serviceVersion) > 0;
 }
 
 export function normalizeHubUrl(rawInput: string): NormalizedHubUrls {
@@ -554,6 +593,13 @@ export async function probeHub(
           machinesCount: typeof payload.machines_count === "number" ? payload.machines_count : 0,
           alertsCount: typeof payload.alerts_count === "number" ? payload.alerts_count : 0,
           themeSync: typeof payload.theme_sync === "boolean" ? payload.theme_sync : true,
+          packageVersion:
+            typeof payload.package_version === "string" && payload.package_version.trim()
+              ? payload.package_version.trim()
+              : null,
+          installMode: typeof payload.install_mode === "string" ? payload.install_mode : null,
+          canSelfUpdate: payload.can_self_update === true,
+          updating: payload.updating === true,
         };
       }
     }
@@ -619,6 +665,10 @@ export async function probeHub(
       machinesCount: list.length,
       alertsCount,
       themeSync: null,
+      packageVersion: null,
+      installMode: null,
+      canSelfUpdate: false,
+      updating: false,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
