@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -27,7 +28,10 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { DEFAULT_INTERACTION_MODE } from "~/types";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
-import { resolveCompatibleRuntimeMode, resolveRuntimeModeOption } from "../chat/runtimeModeConfig";
+import {
+  resolveCompatibleRuntimeMode,
+  resolveRuntimeModeOptions,
+} from "../chat/runtimeModeConfig";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -39,6 +43,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { associateMachines, type Associations } from "./machineAssociations";
 
@@ -100,6 +105,7 @@ function InvestigateDialog({
   const start = useOrchestrationCommand(threadEnvironment.startTurn);
   const [busy, setBusy] = useState(false);
   const [chosenSelection, setChosenSelection] = useState<ModelSelection | null>(null);
+  const [chosenRuntimeMode, setChosenRuntimeMode] = useState<RuntimeMode | null>(null);
 
   const environmentId = target ? scratchEnvironmentId(target.environmentId ?? null) : null;
   const config = environmentId ? configs.get(environmentId) : undefined;
@@ -134,19 +140,26 @@ function InvestigateDialog({
   const configuredRuntimeMode = settings
     ? resolveProjectSettings(settings, null, null).settings.defaultRuntimeMode
     : null;
-  const effectiveRuntimeMode = configuredRuntimeMode
-    ? resolveCompatibleRuntimeMode(configuredRuntimeMode, selectedProvider?.supportedRuntimeModes)
-        .mode
+  const runtimeCompatibility = configuredRuntimeMode
+    ? resolveCompatibleRuntimeMode(
+        chosenRuntimeMode ?? configuredRuntimeMode,
+        selectedProvider?.supportedRuntimeModes,
+      )
     : null;
-  const permissionOption = effectiveRuntimeMode
-    ? resolveRuntimeModeOption(effectiveRuntimeMode, m)
-    : null;
-  const PermissionIcon = permissionOption?.icon;
+  const effectiveRuntimeMode = runtimeCompatibility?.mode ?? null;
+  const permissionOptions = runtimeCompatibility
+    ? resolveRuntimeModeOptions(runtimeCompatibility.modes, config?.managedPolicy, m)
+    : [];
+  const activePermission = permissionOptions.find(
+    (option) => option.mode === effectiveRuntimeMode,
+  );
+  const PermissionIcon = activePermission?.icon;
 
-  // Reset the per-dialog model override whenever a different alert is opened.
+  // Reset per-dialog overrides whenever a different alert is opened.
   const targetKey = target ? `${target.machine}\0${target.issue}\0${target.environmentId ?? ""}` : "";
   useEffect(() => {
     setChosenSelection(null);
+    setChosenRuntimeMode(null);
   }, [targetKey]);
 
   async function launch() {
@@ -183,7 +196,7 @@ function InvestigateDialog({
         (candidate) => candidate.instanceId === resolvedSelection.instanceId,
       );
       const runtimeMode = resolveCompatibleRuntimeMode(
-        defaults.defaultRuntimeMode,
+        chosenRuntimeMode ?? defaults.defaultRuntimeMode,
         provider?.supportedRuntimeModes,
       ).mode;
       const threadId = newThreadId();
@@ -291,10 +304,42 @@ function InvestigateDialog({
               </p>
             )}
           </div>
-          {permissionOption && PermissionIcon ? (
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <PermissionIcon className="size-3.5 shrink-0" />
-              <span>Permissions: {permissionOption.label} (from Settings)</span>
+          {activePermission && PermissionIcon ? (
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-muted-foreground">Permissions</p>
+              <Select
+                value={activePermission.mode}
+                disabled={busy}
+                onValueChange={(value) => {
+                  if (value) setChosenRuntimeMode(value as RuntimeMode);
+                }}
+              >
+                <SelectTrigger size="sm" className="w-full sm:w-52" aria-label="Investigation permissions">
+                  <SelectValue>
+                    <span className="inline-flex items-center gap-1.5">
+                      <PermissionIcon className="size-3.5 shrink-0" />
+                      {activePermission.label}
+                    </span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="start" alignItemWithTrigger={false}>
+                  {permissionOptions.map((option) => {
+                    const OptionIcon = option.icon;
+                    return (
+                      <SelectItem
+                        key={option.mode}
+                        value={option.mode}
+                        disabled={option.disabledReason !== undefined}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <OptionIcon className="size-3.5 shrink-0" />
+                          {option.label}
+                        </span>
+                      </SelectItem>
+                    );
+                  })}
+                </SelectPopup>
+              </Select>
             </div>
           ) : null}
         </DialogPanel>

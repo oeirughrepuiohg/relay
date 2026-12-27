@@ -45,7 +45,7 @@ Relay remembers unique matches on this desktop by machine ID and environment ID.
 - **Automatically connect** turns a saved connection on or off for this desktop. New installations need their own authorized connections.
 - **Link agents** opens the access picker for a source machine. Select destinations, choose permissions and optionally link back where supported. Review or revoke links in Machines.
 
-**Investigate** opens a dialog to pick the model and starts a thread with the selected alert and relevant machine readings. It uses the default scratch workspace, matches the agent permissions configured in Settings, and asks for read-only diagnosis. Sidebar alert notifications can be dismissed without hiding the alert from the Machines list. Opening Machines alone never starts a thread. Existing sidebar resource warnings also offer Investigate without requiring a monitoring service.
+**Investigate** opens a dialog to pick the model and permissions (defaulting to the model and permissions configured in Settings) and starts a thread with the selected alert and relevant machine readings. It uses the default scratch workspace and asks for read-only diagnosis. Sidebar alert notifications can be dismissed without hiding the alert from the Machines list. Opening Machines alone never starts a thread. Existing sidebar resource warnings also offer Investigate without requiring a monitoring service.
 
 ### Run the service
 

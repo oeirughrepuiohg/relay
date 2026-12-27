@@ -107,15 +107,19 @@ it("dismisses sidebar notifications, lets the user pick an investigation model, 
     await expect.element(page.getByText(/99% used/)).toBeVisible();
     expect(start).not.toHaveBeenCalled();
 
-    // Clicking Investigate opens the model picker dialog and shows the configured permissions mode.
+    // Clicking Investigate opens the dialog with Settings' default model and permissions.
     await page.getByRole("button", { name: "Investigate backup — Late report" }).click();
     await expect.element(page.getByRole("heading", { name: "Investigate backup" })).toBeVisible();
-    await expect.element(page.getByText(/Permissions: Full access \(from Settings\)/)).toBeVisible();
+    const permissions = page.getByRole("combobox", { name: "Investigation permissions" });
+    await expect.element(permissions).toHaveTextContent("Full access");
     expect(start).not.toHaveBeenCalled();
 
-    // Pick a different model before launching the investigation.
+    // Pick a different model and override permissions before launching the investigation.
     await page.getByRole("button", { name: "Investigation model" }).click();
     await page.getByRole("option", { name: /Fast Model/ }).click();
+    await permissions.click();
+    await page.getByRole("option", { name: "Auto" }).click();
+    await expect.element(permissions).toHaveTextContent("Auto");
     await page.getByRole("button", { name: "Start investigation" }).click();
 
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledOnce());
@@ -123,10 +127,10 @@ it("dismisses sidebar notifications, lets the user pick an investigation model, 
     expect(start.mock.calls[0]?.[0]).toMatchObject({
       environmentId: "local",
       input: {
-        runtimeMode: "full-access",
+        runtimeMode: "auto",
         modelSelection: { model: "fast", instanceId: "codex" },
         message: { text: expect.stringContaining("Late report") },
-        bootstrap: { createThread: { projectId: "scratch", runtimeMode: "full-access" } },
+        bootstrap: { createThread: { projectId: "scratch", runtimeMode: "auto" } },
       },
     });
     expect(JSON.stringify(start.mock.calls)).not.toContain("Disk full");
