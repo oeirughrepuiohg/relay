@@ -1,6 +1,167 @@
+diff --git a/apps/server/src/provider/acp/AntigravityProtocol.test.ts b/apps/server/src/provider/acp/AntigravityProtocol.test.ts
+index 2b6211cd..7d517eec 100644
+--- a/apps/server/src/provider/acp/AntigravityProtocol.test.ts
++++ b/apps/server/src/provider/acp/AntigravityProtocol.test.ts
+@@ -701,2 +701,33 @@ describe("Antigravity tool results", () => {
+ 
++  it("preserves small unified diffs on large files before tool text bounding truncates oldText/newText", () => {
++    const path = "/repo/machines/service/relay_machines/hub.py";
++    const lines = Array.from({ length: 300 }, (_, i) => `line_${i + 1} = "${"x".repeat(40)}"`);
++    const oldText = `${lines.join("\n")}\n`;
++    const updated = [...lines];
++    updated.splice(150, 0, 'theme_sync = ThemeSyncStore(store.path.parent)');
++    const newText = `${updated.join("\n")}\n`;
++    expect(oldText.length).toBeGreaterThan(8_000);
++
++    const notification = {
++      sessionId: "session-1",
++      update: {
++        sessionUpdate: "tool_call_update",
++        toolCallId: "edit-large-file",
++        kind: "edit",
++        status: "completed",
++        title: "Edit hub.py",
++        locations: [{ path }],
++        content: [{ type: "diff", path, oldText, newText }],
++        rawInput: { Path: path, Target: lines[149], Replacement: `${lines[149]}\ntheme_sync = ThemeSyncStore(store.path.parent)` },
++      },
++    } satisfies EffectAcpSchema.SessionNotification;
++
++    const normalizedUpdate = normalizeAntigravitySessionUpdate(notification);
++    const toolCall = normalizeAntigravityToolCall(parseToolUpdate(normalizedUpdate).toolCall);
++    const patch = acpToolCallDiffPatch(toolCall.data.content);
++    expect(patch).toBeDefined();
++    expect(patch).toContain("+theme_sync = ThemeSyncStore(store.path.parent)");
++    expect(patch).toContain("@@ -148,6 +148,7 @@");
++  });
++
+   it.each([{ command: "pwd", cwd: "/one" }])(
+diff --git a/apps/server/src/provider/acp/AntigravityProtocol.ts b/apps/server/src/provider/acp/AntigravityProtocol.ts
+index 5e8fbb0a..16fa2164 100644
+--- a/apps/server/src/provider/acp/AntigravityProtocol.ts
++++ b/apps/server/src/provider/acp/AntigravityProtocol.ts
+@@ -15,2 +15,3 @@ import * as Schema from "effect/Schema";
+ import type * as EffectAcpSchema from "effect-acp/compat";
++import * as AcpV2Schema from "effect-acp/schema";
+ import * as AcpWireSchema from "effect-acp/schema-v1";
+@@ -21,6 +22,7 @@ import {
+ } from "@t3tools/provider-acp/server/clientPolicy";
+-import type {
+-  AcpAdapterFlavor,
+-  AcpApprovalPresentation,
+-  AcpPromptSteerBoundary,
++import {
++  acpToolCallDiffPatch,
++  type AcpAdapterFlavor,
++  type AcpApprovalPresentation,
++  type AcpPromptSteerBoundary,
+ } from "@t3tools/provider-acp/server/adapter";
+@@ -42,2 +44,3 @@ import {
+ const TOOL_TEXT_LIMIT = 8_000;
++const OVERSIZED_DIFF_TEXT_BUDGET = 512 * 1024;
+ const TOOL_TEXT_TRUNCATED = "[Earlier output truncated]\n\n";
+@@ -66,3 +69,10 @@ const decodeSingleAnswer = Schema.decodeUnknownOption(
+ );
+-const decodeToolCallContent = Schema.decodeUnknownOption(AcpWireSchema.ToolCallContent);
++const V2DiffToolCallContent = Schema.Struct({
++  type: Schema.Literal("diff"),
++  changes: Schema.Array(AcpV2Schema.DiffChange),
++  patch: Schema.optionalKey(Schema.NullOr(AcpV2Schema.DiffPatch)),
++});
++const decodeToolCallContent = Schema.decodeUnknownOption(
++  Schema.Union([AcpWireSchema.ToolCallContent, V2DiffToolCallContent]),
++);
+ 
+@@ -803,2 +813,57 @@ function withSentPendingCommand(
+ 
++function hasSnippetEditInput(rawInput: unknown): boolean {
++  if (!Predicate.isObject(rawInput) || Array.isArray(rawInput)) return false;
++  return (
++    "TargetContent" in rawInput ||
++    "target_content" in rawInput ||
++    "ReplacementChunks" in rawInput ||
++    "replacement_chunks" in rawInput
++  );
++}
++
++/**
++ * Computes a bounded unified patch for an ACP v1 full-file diff before text truncation cuts
++ * `oldText` / `newText` at `TOOL_TEXT_LIMIT`.
++ */
++function compactOversizedAcpV1Diff(
++  entry: EffectAcpSchema.ToolCallContent,
++  rawInput: unknown,
++  budget: ToolPayloadBudget,
++): EffectAcpSchema.ToolCallContent | undefined {
++  if (
++    budget.nodes < 4 ||
++    entry.type !== "diff" ||
++    !("path" in entry) ||
++    typeof entry.path !== "string" ||
++    entry.path.length === 0 ||
++    entry.path.length > TOOL_TEXT_LIMIT ||
++    typeof entry.oldText !== "string" ||
++    typeof entry.newText !== "string" ||
++    hasSnippetEditInput(rawInput)
++  ) {
++    return undefined;
++  }
++  if (entry.oldText.length <= TOOL_TEXT_LIMIT && entry.newText.length <= TOOL_TEXT_LIMIT) {
++    return undefined;
++  }
++  if (
++    entry.oldText.length + entry.newText.length > OVERSIZED_DIFF_TEXT_BUDGET ||
++    hasTruncatedText(entry.oldText) ||
++    hasTruncatedText(entry.newText)
++  ) {
++    return undefined;
++  }
++  const patch = acpToolCallDiffPatch([entry]);
++  if (!patch) return undefined;
++  const maxPatchLength = Math.min(TOOL_TEXT_LIMIT, budget.text - entry.path.length);
++  if (patch.length > maxPatchLength) return undefined;
++  budget.text -= entry.path.length + patch.length;
++  budget.nodes -= 4;
++  return {
++    type: "diff",
++    changes: [{ operation: "modify", path: entry.path }],
++    patch: { format: "git_patch", text: patch },
++  };
++}
++
+ export function normalizeAntigravitySessionUpdate(
+@@ -812,7 +877,13 @@ export function normalizeAntigravitySessionUpdate(
+   const content = update.content?.flatMap((entry) => {
+-    const decoded = Option.getOrUndefined(
+-      decodeToolCallContent(sanitizeToolValue(entry, contentBudget, 0)),
+-    );
+-    // ACP v1 subagent `session` content has no compat shape; drop it as before v1.35.
+-    const kept = decoded === undefined || decoded.type === "session" ? [] : [decoded];
++    const compacted = compactOversizedAcpV1Diff(entry, update.rawInput, contentBudget);
++    const kept =
++      compacted !== undefined
++        ? [compacted]
++        : (() => {
++            const decoded = Option.getOrUndefined(
++              decodeToolCallContent(sanitizeToolValue(entry, contentBudget, 0)),
++            );
++            // ACP v1 subagent `session` content has no compat shape; drop it as before v1.35.
++            return decoded === undefined || decoded.type === "session" ? [] : [decoded];
++          })();
+     // The size limits may drop an entry or cut its path; what is left is not the whole change.
+@@ -979,4 +1050,3 @@ function withAntigravityEditPatches(
+   return content.map((entry) => {
+-    if (!Predicate.isObject(entry) || entry.type !== "diff" || typeof entry.path !== "string")
+-      return entry;
++    if (!Predicate.isObject(entry) || entry.type !== "diff") return entry;
+     // Keep the first patch: once the edit runs, the file no longer holds the old text. A later
+@@ -991,2 +1061,3 @@ function withAntigravityEditPatches(
+     }
++    if (typeof entry.path !== "string") return entry;
+     // Bounding keeps only the tail of long text, so a cut snippet cannot be located and a cut
 diff --git a/apps/web/src/components/chat/EditActivity.test.ts b/apps/web/src/components/chat/EditActivity.test.ts
 new file mode 100644
-index 0000000..7c73591
+index 00000000..7c735912
 --- /dev/null
 +++ b/apps/web/src/components/chat/EditActivity.test.ts
 @@ -0,0 +1,32 @@
@@ -38,7 +199,7 @@ index 0000000..7c73591
 +});
 diff --git a/apps/web/src/components/chat/EditCards.d.ts b/apps/web/src/components/chat/EditCards.d.ts
 new file mode 100644
-index 0000000..c029110
+index 00000000..c029110b
 --- /dev/null
 +++ b/apps/web/src/components/chat/EditCards.d.ts
 @@ -0,0 +1,9 @@
@@ -53,10 +214,10 @@ index 0000000..c029110
 +export function EditSummary(props: { id: string }): ReactElement | null;
 diff --git a/apps/web/src/components/chat/EditCards.jsx b/apps/web/src/components/chat/EditCards.jsx
 new file mode 100644
-index 0000000..70b6e55
+index 00000000..c55b3251
 --- /dev/null
 +++ b/apps/web/src/components/chat/EditCards.jsx
-@@ -0,0 +1,485 @@
+@@ -0,0 +1,624 @@
 +import { useGT } from "gt-react";
 +import * as React from "react";
 +import { useCheckpointDiff, useTurnItemDetail } from "../../state/queries";
@@ -85,25 +246,80 @@ index 0000000..70b6e55
 +  return diff?.split(/(?=^(?:diff --git |Index: ))/m).filter((part) => part.trim().length > 0);
 +}
 +
-+function patchMatchesPath(part, path) {
++function cleanDiffPath(raw) {
++  return raw
++    .split("\t")[0]
++    .replace(/^"|"$/g, "")
++    .replaceAll("\\", "/")
++    .replace(/^[ab]\//, "")
++    .replace(/^\.\//, "")
++    .trimEnd();
++}
++
++function patchMatchesPath(part, path, exactOnly = false) {
++  const targetPath = path.replaceAll("\\", "/").replace(/^\.\//, "").trimEnd();
 +  const header = part.split(/^@@ /m, 1)[0];
 +  const renamed = header.match(/^rename to (.+)$/m)?.[1];
-+  if (renamed) return renamed.replace(/^"|"$/g, "") === path;
++  if (renamed) {
++    const clean = cleanDiffPath(renamed);
++    return exactOnly
++      ? clean === targetPath
++      : clean === targetPath ||
++          clean.endsWith("/" + targetPath) ||
++          targetPath.endsWith("/" + clean);
++  }
 +  const indexed = header.match(/^Index: (.+)$/m)?.[1];
-+  if (indexed && indexed.replaceAll("\\", "/").replace(/^\.\//, "").trimEnd() === path) return true;
++  if (indexed) {
++    const clean = cleanDiffPath(indexed);
++    if (
++      clean === targetPath ||
++      (!exactOnly && (clean.endsWith("/" + targetPath) || targetPath.endsWith("/" + clean)))
++    ) {
++      return true;
++    }
++  }
 +  const target = header.match(/^\+\+\+ (.+)$/m)?.[1];
 +  const name = target && target !== "/dev/null" ? target : header.match(/^--- (.+)$/m)?.[1];
 +  if (name) {
-+    const clean = name
-+      .split("\t")[0]
-+      .replace(/^"|"$/g, "")
-+      .replaceAll("\\", "/")
-+      .replace(/^[ab]\//, "")
-+      .replace(/^\.\//, "")
-+      .trimEnd();
-+    if (clean === path || clean.endsWith("/" + path)) return true;
++    const clean = cleanDiffPath(name);
++    if (clean === targetPath) return true;
++    if (!exactOnly && (clean.endsWith("/" + targetPath) || targetPath.endsWith("/" + clean)))
++      return true;
 +  }
-+  return header.startsWith("diff --git a/" + path + " b/" + path + "\n");
++  return header.startsWith("diff --git a/" + targetPath + " b/" + targetPath + "\n");
++}
++
++function findSavedPatch(data, filePath) {
++  const sources = data?.repositories?.length ? data.repositories : [{ diff: data?.diff ?? "" }];
++  const normalizedFile = filePath.replaceAll("\\", "/").replace(/^\.\//, "");
++  for (const source of sources) {
++    if (!source?.diff) continue;
++    const prefix = source.relativePath
++      ? source.relativePath.replaceAll("\\", "/").replace(/\/$/, "") + "/"
++      : "";
++    if (prefix && prefix !== "./" && !normalizedFile.startsWith(prefix)) continue;
++    const path = prefix && prefix !== "./" ? normalizedFile.slice(prefix.length) : normalizedFile;
++    const parts = source.diff
++      .split(/(?=^diff --git )/m)
++      .filter((part) => part.trim().length > 0);
++    const exact = parts.find((part) => patchMatchesPath(part, path, true));
++    if (exact) return exact;
++    const suffix = parts.find((part) => patchMatchesPath(part, path, false));
++    if (suffix) return suffix;
++  }
++  return null;
++}
++
++function synthesizeAddedFileDiff(path, text) {
++  const lines = text.split("\n");
++  if (text.endsWith("\n")) lines.pop();
++  if (lines.length === 0) return `--- /dev/null\n+++ ${path}\n@@ -0,0 +0,0 @@`;
++  return [
++    "--- /dev/null",
++    `+++ ${path}`,
++    `@@ -0,0 +1,${lines.length} @@`,
++    ...lines.map((line) => "+" + line),
++  ].join("\n");
 +}
 +
 +// Streaming replies replace the entries array while completed patches stay unchanged.
@@ -140,7 +356,9 @@ index 0000000..70b6e55
 +
 +function byMessage(props) {
 +  const runs = new Map(),
-+    cards = new Map();
++    cards = new Map(),
++    turns = new Map(),
++    editCounts = new Map();
 +  for (const entry of props.timelineEntries) {
 +    const projected = entry.kind === "work" ? entry.entry.projectedItem : entry.projectedItem;
 +    const item = projected?.item;
@@ -152,6 +370,8 @@ index 0000000..70b6e55
 +      for (const edit of edits(projected, props.workspaceRoot)) {
 +        if (!run.files.has(edit.path)) run.files.set(edit.path, []);
 +        run.files.get(edit.path).push(edit);
++        const key = id + "\0" + edit.path;
++        editCounts.set(key, (editCounts.get(key) ?? 0) + 1);
 +      }
 +    }
 +    if (
@@ -165,6 +385,7 @@ index 0000000..70b6e55
 +  }
 +  for (const checkpoint of props.turnDiffSummaries) {
 +    if (checkpoint.status !== "ready") continue;
++    turns.set(checkpoint.runId, checkpoint.checkpointTurnCount);
 +    const run = runs.get(checkpoint.runId);
 +    if (run) run.checkpoint = checkpoint;
 +  }
@@ -193,16 +414,16 @@ index 0000000..70b6e55
 +        cumulative: !net && files.some((f) => f.history.length > 1),
 +      });
 +  }
-+  return cards;
++  return { cards, turns, editCounts };
 +}
 +
 +export function EditProvider({ input: props, children }) {
 +  const { timelineEntries, turnDiffSummaries, workspaceRoot, runningRunId } = props;
-+  const cards = React.useMemo(
++  const value = React.useMemo(
 +    () => byMessage({ timelineEntries, turnDiffSummaries, workspaceRoot, runningRunId }),
 +    [timelineEntries, turnDiffSummaries, workspaceRoot, runningRunId],
 +  );
-+  return React.createElement(Cards.Provider, { value: cards }, children);
++  return React.createElement(Cards.Provider, { value }, children);
 +}
 +
 +function Stats({ file }) {
@@ -236,9 +457,10 @@ index 0000000..70b6e55
 +  );
 +}
 +
-+function Patch({ edit }) {
++function Patch({ edit, fallbackTurn }) {
 +  const wireItem = edit.projected.item;
 +  const ctx = React.use(TimelineRowCtx);
++  const editCards = React.use(Cards);
 +  const hasInline = Boolean(
 +    wireItem.diffStr || wireItem.oldStr != null || wireItem.newStr != null,
 +  );
@@ -268,9 +490,20 @@ index 0000000..70b6e55
 +      const parts = splitPatches(fullPatch);
 +      diff =
 +        (parts?.length === changeCount ? parts[edit.index] : null) ??
-+        parts?.find((part) => patchMatchesPath(part, edit.path)) ??
++        parts?.find((part) => patchMatchesPath(part, edit.path, true)) ??
++        parts?.find((part) => patchMatchesPath(part, edit.path, false)) ??
 +        null;
 +    }
++  }
++  const content = diff ? [] : (rendered?.content ?? []);
++  if (
++    !diff &&
++    content.length === 1 &&
++    item.oldStr == null &&
++    item.newStr != null &&
++    (item.operation === "create" || item.changes?.[0]?.operation === "add")
++  ) {
++    diff = synthesizeAddedFileDiff(edit.path, content[0].text);
 +  }
 +  const open =
 +    ctx.onOpenToolDiff &&
@@ -296,62 +529,98 @@ index 0000000..70b6e55
 +      open,
 +    );
 +  }
-+  return React.createElement(Preview, { diff, open });
++  if (diff) return React.createElement(Preview, { diff, open });
++  if (content.length > 0) return React.createElement(Preview, { content, open });
++  const savedTurn = fallbackTurn === undefined ? editCards?.turns.get(wireItem.runId) : fallbackTurn;
++  if (savedTurn != null && ctx.threadRef) {
++    const multipleEdits = (editCards?.editCounts.get(wireItem.runId + "\0" + edit.path) ?? 0) > 1;
++    return React.createElement(SavedPatch, {
++      file: { path: edit.path, turn: savedTurn },
++      note: multipleEdits ? "Turn diff" : null,
++      openOnMiss: open,
++    });
++  }
++  return React.createElement(Preview, { diff: null, open });
 +}
 +
-+function SavedPatch({ file }) {
-+  const { threadRef } = React.use(TimelineRowCtx);
++function SavedPatch({ file, note, openOnMiss, fallbackEdits }) {
++  const ctx = React.use(TimelineRowCtx);
++  const { threadRef } = ctx;
++  const environmentId = ctx.activeThreadEnvironmentId ?? threadRef?.environmentId ?? null;
 +  const { data, error, isPending } = useCheckpointDiff({
-+    environmentId: threadRef?.environmentId ?? null,
++    environmentId,
 +    threadId: threadRef?.threadId ?? null,
 +    fromTurnCount: Math.max(0, file.turn - 1),
 +    toTurnCount: file.turn,
 +    ignoreWhitespace: false,
 +  });
-+  if (!threadRef || error)
-+    return React.createElement("p", { role: "alert" }, "Could not load the saved changes.");
-+  if (isPending) return React.createElement("p", { role: "status" }, "Loading changes…");
-+  const sources = data?.repositories?.length ? data.repositories : [{ diff: data?.diff ?? "" }];
-+  for (const source of sources) {
-+    const prefix = source.relativePath ? source.relativePath.replace(/\/$/, "") + "/" : "";
-+    if (prefix && prefix !== "./" && !file.path.startsWith(prefix)) continue;
-+    const path = prefix === "./" ? file.path : file.path.slice(prefix.length);
-+    const patch = source.diff.split(/(?=^diff --git )/m).find((part) => {
-+      const header = part.split(/^@@ /m, 1)[0];
-+      const renamed = header.match(/^rename to (.+)$/m)?.[1];
-+      if (renamed) return renamed.replace(/^"|"$/g, "") === path;
-+      const target = header.match(/^\+\+\+ (.+)$/m)?.[1];
-+      const name = target && target !== "/dev/null" ? target : header.match(/^--- (.+)$/m)?.[1];
-+      return name
-+        ? name
-+            .replace(/^"|"$/g, "")
-+            .replace(/^[ab]\//, "")
-+            .trimEnd() === path
-+        : header.startsWith("diff --git a/" + path + " b/" + path + "\n");
-+    });
-+    if (patch) return React.createElement(Preview, { diff: patch });
++  if (!threadRef || error) {
++    if (fallbackEdits?.length) {
++      return fallbackEdits.map((edit) =>
++        React.createElement(Patch, {
++          key: edit.projected.sourceItemId + ":" + edit.index,
++          edit,
++          fallbackTurn: null,
++        }),
++      );
++    }
++    return React.createElement(
++      "div",
++      { style: { padding: "4px 8px 8px" } },
++      React.createElement("p", { role: "alert" }, "Could not load the saved changes."),
++      openOnMiss,
++    );
 +  }
-+  return React.createElement("p", { role: "status" }, "No saved patch available for this file.");
++  if (isPending) {
++    return React.createElement(
++      "div",
++      { style: { padding: "4px 8px 8px" } },
++      React.createElement("p", { role: "status" }, "Loading changes…"),
++      openOnMiss,
++    );
++  }
++  const patch = findSavedPatch(data, file.path);
++  if (patch) return React.createElement(Preview, { diff: patch, note });
++  if (fallbackEdits?.length) {
++    return fallbackEdits.map((edit) =>
++      React.createElement(Patch, {
++        key: edit.projected.sourceItemId + ":" + edit.index,
++        edit,
++        fallbackTurn: null,
++      }),
++    );
++  }
++  return React.createElement(
++    "div",
++    { style: { padding: "4px 8px 8px" } },
++    React.createElement("p", { role: "status" }, "No saved patch available for this file."),
++    openOnMiss,
++  );
 +}
 +
-+function Preview({ diff, open }) {
++const PRE_STYLE = {
++  overflow: "auto",
++  maxHeight: "22rem",
++  fontSize: "var(--font-size-code, 12px)",
++  lineHeight: 1.55,
++  userSelect: "text",
++};
++
++function Preview({ diff, content, note, open }) {
 +  const lines = diff?.split("\n");
 +  return React.createElement(
 +    "div",
 +    { style: { padding: "4px 8px 8px" } },
++    note &&
++      React.createElement(
++        "p",
++        { className: "mb-1 text-xs text-muted-foreground" },
++        note,
++      ),
 +    diff
 +      ? React.createElement(
 +          "pre",
-+          {
-+            tabIndex: 0,
-+            style: {
-+              overflow: "auto",
-+              maxHeight: "22rem",
-+              fontSize: "var(--font-size-code, 12px)",
-+              lineHeight: 1.55,
-+              userSelect: "text",
-+            },
-+          },
++          { tabIndex: 0, style: PRE_STYLE },
 +          lines.slice(0, open ? 400 : undefined).map((line, i) =>
 +            React.createElement(
 +              "span",
@@ -368,9 +637,33 @@ index 0000000..70b6e55
 +          ),
 +          open && lines.length > 400 ? "Preview limited to 400 lines" : null,
 +        )
-+      : open
-+        ? null
-+        : "Inline patch unavailable. ",
++      : content?.length
++        ? content.map(({ label, text }) => {
++            const textLines = text.split("\n");
++            const shown = open ? textLines.slice(0, 400) : textLines;
++            return React.createElement(
++              "div",
++              { key: label, className: "mb-2 last:mb-0" },
++              React.createElement(
++                "p",
++                { className: "mb-1 text-xs text-muted-foreground" },
++                label,
++              ),
++              React.createElement(
++                "pre",
++                { tabIndex: 0, style: PRE_STYLE, className: "text-muted-foreground" },
++                text === "" ? "Empty content." : shown.join("\n"),
++                open && textLines.length > 400 ? "\nPreview limited to 400 lines" : null,
++              ),
++            );
++          })
++        : open
++          ? React.createElement(
++              "span",
++              { className: "text-muted-foreground" },
++              "Inline patch unavailable. ",
++            )
++          : "Inline patch unavailable. ",
 +    open,
 +  );
 +}
@@ -427,11 +720,12 @@ index 0000000..70b6e55
 +      file.path,
 +    ),
 +    file.turn != null
-+      ? React.createElement(SavedPatch, { file })
++      ? React.createElement(SavedPatch, { file, fallbackEdits: file.history })
 +      : file.history.map((edit) =>
 +          React.createElement(Patch, {
 +            key: edit.projected.sourceItemId + ":" + edit.index,
 +            edit,
++            fallbackTurn: null,
 +          }),
 +        ),
 +  );
@@ -449,6 +743,7 @@ index 0000000..70b6e55
 +    setHover(false);
 +  }
 +  const canExpand = file.history.length > 0 || file.turn != null;
++  const preferSaved = !label && file.turn != null;
 +  return React.createElement(
 +    "div",
 +    {
@@ -496,8 +791,11 @@ index 0000000..70b6e55
 +        ),
 +    ),
 +    hover && !expanded && React.createElement(HoverPatch, { file, anchor, close: setHover }),
-+    expanded && !file.history.length && React.createElement(SavedPatch, { file }),
 +    expanded &&
++      preferSaved &&
++      React.createElement(SavedPatch, { file, fallbackEdits: file.history }),
++    expanded &&
++      !preferSaved &&
 +      file.history.map((edit) =>
 +        React.createElement(Patch, {
 +          key: edit.projected.sourceItemId + ":" + edit.index,
@@ -508,11 +806,13 @@ index 0000000..70b6e55
 +}
 +
 +export function EditWork(props) {
++  const ctx = React.use(TimelineRowCtx);
 +  const projected = props.workEntry.projectedItem;
++  const root = props.workspaceRoot ?? ctx.workspaceRoot ?? ctx.markdownCwd;
 +  return React.createElement(
 +    "div",
 +    { className: "min-w-0 text-sm" },
-+    edits(projected, props.workspaceRoot).map((edit) =>
++    edits(projected, root).map((edit) =>
 +      React.createElement(Row, {
 +        key: edit.index,
 +        file: { ...edit, history: [edit] },
@@ -524,7 +824,7 @@ index 0000000..70b6e55
 +
 +export function EditSummary({ id }) {
 +  const gt = useGT();
-+  const card = React.use(Cards)?.get(id);
++  const card = React.use(Cards)?.cards.get(id);
 +  if (!card) return null;
 +  const n = card.files.length;
 +  return React.createElement(
@@ -543,10 +843,10 @@ index 0000000..70b6e55
 +  );
 +}
 diff --git a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-index b8e871d..4e943c4 100644
+index b8e871d0..f5dba30c 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-@@ -3282 +3282,124 @@ it("fills a secret request field that holds only whitespace from a composer past
+@@ -3282 +3282,278 @@ it("fills a secret request field that holds only whitespace from a composer past
  });
 +
 +it("opens an edit card from a saved checkpoint without any tool rows", async () => {
@@ -671,8 +971,162 @@ index b8e871d..4e943c4 100644
 +  expect(screen.text()).toContain('+const title = "Machines";');
 +  expect(screen.text()).toContain('-const title = "Sharing & access";');
 +});
++
++it("falls back to the turn checkpoint diff and recorded content when an edit tool call omits its patch", async () => {
++  setup();
++  const { threadId, runId, base } = makeStreamingTimelineFixture();
++  const omittedWireItem = {
++    ...base("item-edit-omitted", runId, 0),
++    type: "file_change" as const,
++    fileName: "machines/service/relay_machines/hub.py",
++  };
++  const createdWireItem = {
++    ...base("item-edit-created", runId, 1),
++    type: "file_change" as const,
++    fileName: "machines/service/relay_machines/theme_sync.py",
++    operation: "create" as const,
++  };
++  const truncatedWireItem = {
++    ...base("item-edit-truncated", runId, 2),
++    type: "file_change" as const,
++    fileName: "machines/themeSync.ts",
++  };
++  const createdFullItem = {
++    ...createdWireItem,
++    newStr: "MAX_THEME_SYNC_BYTES = 65536\n",
++  };
++  const truncatedFullItem = {
++    ...truncatedWireItem,
++    oldStr: "const enabled = false;\n… output truncated for transport",
++    newStr: "const enabled = true;\n",
++  };
++  environmentQuery.error = null;
++  environmentQuery.data = {
++    diff: [
++      "diff --git a/machines/service/relay_machines/hub.py b/machines/service/relay_machines/hub.py",
++      "--- a/machines/service/relay_machines/hub.py",
++      "+++ b/machines/service/relay_machines/hub.py",
++      "@@ -126,3 +126,5 @@",
++      " def machines():",
++      '+@mcp.custom_route("/theme", methods=["GET", "PUT"])',
++      "+async def theme_route():",
++      "",
++    ].join("\n"),
++  };
++  await using screen = await renderTimeline(
++    [
++      {
++        id: "work-edit-omitted",
++        kind: "work",
++        createdAt: CREATED_AT,
++        entry: {
++          id: "work-edit-omitted",
++          createdAt: CREATED_AT,
++          runId,
++          label: "Edited hub.py",
++          tone: "tool",
++          itemType: "file_change",
++          toolLifecycleStatus: "completed",
++          projectedItem: {
++            position: 0,
++            visibility: "local" as const,
++            sourceThreadId: threadId,
++            sourceItemId: omittedWireItem.id,
++            item: omittedWireItem,
++          },
++        },
++      },
++      {
++        id: "work-edit-created",
++        kind: "work",
++        createdAt: CREATED_AT,
++        entry: {
++          id: "work-edit-created",
++          createdAt: CREATED_AT,
++          runId,
++          label: "Edited theme_sync.py",
++          tone: "tool",
++          itemType: "file_change",
++          toolLifecycleStatus: "completed",
++          projectedItem: {
++            position: 1,
++            visibility: "local" as const,
++            sourceThreadId: threadId,
++            sourceItemId: createdWireItem.id,
++            item: createdWireItem,
++          },
++        },
++      },
++      {
++        id: "work-edit-truncated",
++        kind: "work",
++        createdAt: CREATED_AT,
++        entry: {
++          id: "work-edit-truncated",
++          createdAt: CREATED_AT,
++          runId,
++          label: "Edited themeSync.ts",
++          tone: "tool",
++          itemType: "file_change",
++          toolLifecycleStatus: "completed",
++          projectedItem: {
++            position: 2,
++            visibility: "local" as const,
++            sourceThreadId: threadId,
++            sourceItemId: truncatedWireItem.id,
++            item: truncatedWireItem,
++          },
++        },
++      },
++      message("Added theme sync.", { role: "assistant", runId }, "omitted-finished"),
++    ],
++    {
++      onOpenToolDiff: () => {},
++      turnDiffSummaries: [
++        {
++          runId,
++          checkpointTurnCount: 1,
++          checkpointRef: CheckpointRef.make("saved-theme-sync"),
++          status: "ready",
++          completedAt: CREATED_AT,
++          assistantMessageId: MessageId.make("omitted-finished"),
++          files: [
++            {
++              path: "machines/service/relay_machines/hub.py",
++              kind: "modified",
++              additions: 2,
++              deletions: 0,
++            },
++          ],
++        },
++      ],
++    },
++  );
++
++  await page.getByRole("button", { name: /Worked for/ }).click();
++
++  const hubRow = page.getByRole("button", { name: /Edited hub\.py/ });
++  await expect.element(hubRow).toBeVisible();
++  await hubRow.click();
++  expect(screen.text()).toContain('+@mcp.custom_route("/theme", methods=["GET", "PUT"])');
++  await hubRow.click();
++
++  environmentQuery.data = { item: createdFullItem };
++  const themeSyncPyRow = page.getByRole("button", { name: /Edited theme_sync\.py/ });
++  await expect.element(themeSyncPyRow).toBeVisible();
++  await themeSyncPyRow.click();
++  expect(screen.text()).toContain("+MAX_THEME_SYNC_BYTES = 65536");
++  await themeSyncPyRow.click();
++
++  environmentQuery.data = { item: truncatedFullItem };
++  const themeSyncTsRow = page.getByRole("button", { name: /Edited themeSync\.ts/ });
++  await expect.element(themeSyncTsRow).toBeVisible();
++  await themeSyncTsRow.click();
++  expect(screen.text()).toContain("Recorded content before");
++  expect(screen.text()).toContain("const enabled = true;");
++});
 diff --git a/apps/web/src/components/chat/MessagesTimeline.logic.ts b/apps/web/src/components/chat/MessagesTimeline.logic.ts
-index 78c17ed..134d8a9 100644
+index 78c17ed7..134d8a9f 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.logic.ts
 +++ b/apps/web/src/components/chat/MessagesTimeline.logic.ts
 @@ -1983,2 +1983,3 @@ export function deriveMessagesTimelineRows(
@@ -702,7 +1156,7 @@ index 78c17ed..134d8a9 100644
 +  );
 +}
 diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
-index 37e3742..93cafed 100644
+index 37e37421..93cafedc 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.tsx
 @@ -1 +1,2 @@
@@ -737,7 +1191,7 @@ index 37e3742..93cafed 100644
 +    separateCommands: toolCallVisibility === "showAll",
      timelineEntries,
 diff --git a/apps/web/src/components/chat/TimelineAssistantRows.tsx b/apps/web/src/components/chat/TimelineAssistantRows.tsx
-index 87205d8..613ba44 100644
+index 87205d86..613ba447 100644
 --- a/apps/web/src/components/chat/TimelineAssistantRows.tsx
 +++ b/apps/web/src/components/chat/TimelineAssistantRows.tsx
 @@ -1 +1,2 @@
@@ -748,7 +1202,7 @@ index 87205d8..613ba44 100644
 +        <EditSummary id={row.message.id} />
          {row.showAssistantMeta ? (
 diff --git a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
-index 130b149..140154d 100644
+index 130b149b..140154d6 100644
 --- a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
 +++ b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
 @@ -1 +1,2 @@
@@ -764,7 +1218,7 @@ index 130b149..140154d 100644
 +  if (item?.type === "file_change" && item.status === "completed") return <EditWork {...props} />;
    const childThreadId =
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index f7f47cc..54910bc 100644
+index f7f47ccb..54910bc1 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 @@ -1 +1,2 @@
