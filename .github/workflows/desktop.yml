@@ -94,10 +94,8 @@ jobs:
       - name: Build Windows resource monitor
         if: matrix.platform == 'win'
         run: |
-          if ! command -v clang-cl >/dev/null || ! command -v lld-link >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y clang lld
-          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y libsecret-1-dev pkg-config clang lld
           rustup target add "${{ matrix.rust_target }}"
           cargo xwin build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ matrix.rust_target }}"
       - run: vp install --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
