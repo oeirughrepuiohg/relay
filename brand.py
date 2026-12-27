@@ -25,7 +25,15 @@ for directory in ("apps/server/src/config.ts", "apps/web/src", "apps/desktop/src
                       .replace('/usr/share/doc/t3code/', '/usr/share/doc/relay-desktop/')
                       .replace('/usr/share/metainfo/com.t3tools.t3code.', '/usr/share/metainfo/io.github.oeirughrepuiohg.relay.')
                       .replace('homepage: "https://t3.codes"', 'homepage: "https://github.com/oeirughrepuiohg/relay"')
-                      .replace('author: "T3 Tools"', 'author: "Relay contributors"'))
+                      .replace('author: "T3 Tools"', 'author: "Relay contributors"')
+                      .replace(
+                          '  "!apps/desktop/prod-resources/apple-speech",\n  "!apps/desktop/prod-resources/apple-speech/**/*",',
+                          '  "!apps/desktop/prod-resources/apple-speech",\n  "!apps/desktop/prod-resources/apple-speech/**/*",\n  "!apps/desktop/resources/relay-hub",\n  "!apps/desktop/resources/relay-hub/**/*",\n  "!apps/desktop/prod-resources/relay-hub",\n  "!apps/desktop/prod-resources/relay-hub/**/*",',
+                      )
+                      .replace(
+                          '  {\n    from: "apps/desktop/prod-resources/resource-monitor",\n    to: "resource-monitor",\n  },\n] as const;',
+                          '  {\n    from: "apps/desktop/prod-resources/resource-monitor",\n    to: "resource-monitor",\n  },\n  {\n    from: "apps/desktop/prod-resources/relay-hub",\n    to: "relay-hub",\n  },\n] as const;',
+                      ))
         if result != s:
             p.write_text(result)
 if 'export const serverAppName = "Relay";' not in Path("apps/server/src/config.ts").read_text():
@@ -41,6 +49,7 @@ for needle in (
     'name: options.platform === "mac" ? "t3code" : "relay-desktop",',
     'executableName: "relay-desktop"',
     '/usr/share/metainfo/io.github.oeirughrepuiohg.relay.metainfo.xml',
+    'from: "apps/desktop/prod-resources/relay-hub"',
 ):
     if needle not in build_script:
         raise SystemExit(f"Missing Relay packaging branding: {needle}")

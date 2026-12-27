@@ -1,4 +1,4 @@
-"""Helpers around tailscaled (local API socket or CLI) and ssh."""
+"""Helpers around tailscaled (local API socket or cross-platform CLI) and ssh."""
 
 from __future__ import annotations
 
@@ -6,12 +6,70 @@ import http.client
 import json
 import os
 import shlex
+import shutil
 import socket
 import subprocess
+import sys
 from typing import Any
 from urllib.parse import quote
 
 SOCKET = os.environ.get("TAILSCALE_SOCKET", "/var/run/tailscale/tailscaled.sock")
+_CLI_CANDIDATES: tuple[str, ...] = (
+    (
+        "tailscale",
+        r"C:\Program Files\Tailscale\tailscale.exe",
+        r"C:\Program Files (x86)\Tailscale\tailscale.exe",
+    )
+    if sys.platform == "win32"
+    else (
+        "tailscale",
+        "/opt/homebrew/bin/tailscale",
+        "/usr/local/bin/tailscale",
+        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+        "/usr/bin/tailscale",
+    )
+)
+_cached_cli: str | None = None
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _tailscale_candidates() -> list[str]:
+    env_bin = os.environ.get("TAILSCALE_BIN")
+    candidates: list[str] = []
+    if env_bin:
+        candidates.append(env_bin)
+    if _cached_cli:
+        candidates.append(_cached_cli)
+    for item in _CLI_CANDIDATES:
+        if item not in candidates:
+            candidates.append(item)
+    return candidates
+
+
+def _run_tailscale(args: list[str], timeout: int = 10) -> str | None:
+    global _cached_cli
+    for candidate in _tailscale_candidates():
+        exe = candidate if os.path.isabs(candidate) else shutil.which(candidate)
+        if not exe or not os.path.exists(exe):
+            continue
+        try:
+            kwargs: dict[str, Any] = {
+                "capture_output": True,
+                "text": True,
+                "encoding": "utf-8",
+                "timeout": timeout,
+                "check": True,
+            }
+            if _CREATE_NO_WINDOW:
+                kwargs["creationflags"] = _CREATE_NO_WINDOW
+            out = subprocess.run([exe, *args], **kwargs)
+            _cached_cli = exe
+            return out.stdout
+        except (OSError, subprocess.SubprocessError):
+            if _cached_cli == exe:
+                _cached_cli = None
+            continue
+    return None
 
 
 class _UnixHTTP(http.client.HTTPConnection):
@@ -22,10 +80,15 @@ class _UnixHTTP(http.client.HTTPConnection):
 
 
 def _localapi(path: str) -> Any:
+    if not hasattr(socket, "AF_UNIX") or not os.path.exists(SOCKET):
+        raise OSError("tailscaled unix socket unavailable")
     conn = _UnixHTTP("local-tailscaled.sock", timeout=10)
-    conn.request("GET", path, headers={"Host": "local-tailscaled.sock"})
-    resp = conn.getresponse()
-    body = resp.read()
+    try:
+        conn.request("GET", path, headers={"Host": "local-tailscaled.sock"})
+        resp = conn.getresponse()
+        body = resp.read()
+    finally:
+        conn.close()
     if resp.status != 200:
         raise OSError(f"tailscale localapi {path}: HTTP {resp.status}")
     return json.loads(body)
@@ -35,24 +98,107 @@ def status() -> dict[str, Any]:
     """`tailscale status --json`, via the local API socket when readable, else the CLI. {} if unavailable."""
     try:
         return _localapi("/localapi/v0/status")
-    except OSError:
+    except (OSError, ValueError):
         pass
-    try:
-        out = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=10, check=True)
-        return json.loads(out.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
+    raw = _run_tailscale(["status", "--json"])
+    if not raw:
         return {}
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return {}
+
+
+def _parse_whois_payload(info: dict[str, Any]) -> dict[str, str] | None:
+    node = info.get("Node") or {}
+    name = node.get("ComputedName") or (node.get("Name") or "").split(".")[0]
+    if not name:
+        return None
+    login = (info.get("UserProfile") or {}).get("LoginName") or ""
+    return {"name": str(name).lower(), "login": str(login)}
+
+
+def _whois_from_status(ip: str) -> dict[str, str] | None:
+    st = status()
+    if not st:
+        return None
+    users = st.get("User") or {}
+    nodes = [st.get("Self") or {}, *(st.get("Peer") or {}).values()]
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        if ip not in (node.get("TailscaleIPs") or []):
+            continue
+        dns = (node.get("DNSName") or "").rstrip(".")
+        name = (dns.split(".")[0] if dns else None) or node.get("HostName") or ""
+        if not name:
+            return None
+        uid = node.get("UserID")
+        profile = users.get(str(uid)) if uid is not None else None
+        login = (profile or {}).get("LoginName") or ""
+        return {"name": str(name).lower(), "login": str(login)}
+    return None
 
 
 def whois(ip: str) -> dict[str, str] | None:
     """{"name": tailnet hostname, "login": owner login} for the node owning `ip`, or None if not on the tailnet."""
-    try:
-        info = _localapi(f"/localapi/v0/whois?addr={quote(ip)}:1")
-        node = info.get("Node", {})
-        name = node.get("ComputedName") or node["Name"].split(".")[0]
-        return {"name": name.lower(), "login": (info.get("UserProfile") or {}).get("LoginName", "")}
-    except (OSError, KeyError, ValueError):
+    if not ip:
         return None
+    addr = f"[{ip}]:1" if ":" in ip else f"{ip}:1"
+    try:
+        parsed = _parse_whois_payload(_localapi(f"/localapi/v0/whois?addr={quote(addr)}"))
+        if parsed:
+            return parsed
+    except (OSError, KeyError, ValueError):
+        pass
+
+    raw = _run_tailscale(["whois", "--json", ip])
+    if raw:
+        try:
+            parsed = _parse_whois_payload(json.loads(raw))
+            if parsed:
+                return parsed
+        except (KeyError, ValueError):
+            pass
+
+    return _whois_from_status(ip)
+
+
+def self_info() -> dict[str, Any] | None:
+    """Return Self node details (name, dns_name, ips, ipv4, login) or None if Tailscale is not running."""
+    st = status()
+    if not st:
+        return None
+    backend = st.get("BackendState")
+    if backend and backend != "Running":
+        return None
+    me = st.get("Self")
+    if not isinstance(me, dict):
+        return None
+    ips = [ip for ip in (me.get("TailscaleIPs") or []) if isinstance(ip, str) and ip]
+    if not ips:
+        return None
+    ipv4 = next((ip for ip in ips if ":" not in ip), None)
+    dns = (me.get("DNSName") or "").rstrip(".")
+    name = (dns.split(".")[0] if dns else None) or me.get("HostName") or ""
+    uid = me.get("UserID")
+    login = ((st.get("User") or {}).get(str(uid)) or {}).get("LoginName") if uid is not None else None
+    return {
+        "name": str(name).lower(),
+        "hostname": me.get("HostName") or name,
+        "dns_name": dns or None,
+        "ips": ips,
+        "ipv4": ipv4,
+        "login": str(login).lower() if login else None,
+    }
+
+
+def self_ip() -> str | None:
+    """Preferred Tailscale IP (IPv4 first) of this host, or None if unavailable."""
+    info = self_info()
+    if not info:
+        return None
+    return info["ipv4"] or info["ips"][0]
 
 
 def peers() -> dict[str, dict[str, Any]]:
@@ -62,7 +208,7 @@ def peers() -> dict[str, dict[str, Any]]:
         return {}
     result = {}
     for p in [status_.get("Self", {}), *status_.get("Peer", {}).values()]:
-        if not p.get("HostName"):
+        if not isinstance(p, dict) or not p.get("HostName"):
             continue
         dns = (p.get("DNSName") or "").rstrip(".")
         info = {

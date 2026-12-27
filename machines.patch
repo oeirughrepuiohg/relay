@@ -41,31 +41,59 @@ diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/D
 index dc80c7f9..31f92d7e 100644
 --- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
 +++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-@@ -12,4 +12,5 @@ import * as DesktopIpc from "./DesktopIpc.ts";
+@@ -12,4 +12,17 @@ import * as DesktopIpc from "./DesktopIpc.ts";
  import { installNotificationBadge } from "./methods/notificationBadge.ts";
  import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
-+import { relayMachines, relayThemePull, relayThemePush } from "./methods/relayMachines.ts";
++import {
++  relayHubConnect,
++  relayHubControlLocal,
++  relayHubDisconnect,
++  relayHubInstallReporter,
++  relayHubScan,
++  relayHubSetupLocal,
++  relayHubStatus,
++  relayHubUninstallReporter,
++  relayMachines,
++  relayThemePull,
++  relayThemePush,
++} from "./methods/relayMachines.ts";
  import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
  import {
-@@ -138,4 +139,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+@@ -138,4 +151,15 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
    yield* ipc.handle(getClientSettings);
    yield* ipc.handle(setClientSettings);
 +  yield* ipc.handle(relayMachines);
 +  yield* ipc.handle(relayThemePull);
 +  yield* ipc.handle(relayThemePush);
++  yield* ipc.handle(relayHubStatus);
++  yield* ipc.handle(relayHubScan);
++  yield* ipc.handle(relayHubConnect);
++  yield* ipc.handle(relayHubDisconnect);
++  yield* ipc.handle(relayHubSetupLocal);
++  yield* ipc.handle(relayHubControlLocal);
++  yield* ipc.handle(relayHubInstallReporter);
++  yield* ipc.handle(relayHubUninstallReporter);
    yield* ipc.handle(getConnectionCatalog);
    yield* ipc.handle(getSnapShotState);
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
 index 81262526..cf3c89ce 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
-@@ -109,4 +109,10 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
+@@ -109,4 +109,18 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
  let cachedLocalEnvironmentEnabled: boolean | undefined;
  
 +contextBridge.exposeInMainWorld("relayMachines", {
 +  snapshot: () => ipcRenderer.invoke("relay:machines"),
 +  themePull: () => ipcRenderer.invoke("relay:theme-pull"),
 +  themePush: (payload: string) => ipcRenderer.invoke("relay:theme-push", payload),
++  hubStatus: () => ipcRenderer.invoke("relay:hub-status"),
++  hubScan: () => ipcRenderer.invoke("relay:hub-scan"),
++  hubConnect: (url: string) => ipcRenderer.invoke("relay:hub-connect", url),
++  hubDisconnect: () => ipcRenderer.invoke("relay:hub-disconnect"),
++  hubSetupLocal: (payload: string) => ipcRenderer.invoke("relay:hub-setup-local", payload),
++  hubControlLocal: (action: string) => ipcRenderer.invoke("relay:hub-control-local", action),
++  hubInstallReporter: (url: string) => ipcRenderer.invoke("relay:hub-install-reporter", url),
++  hubUninstallReporter: () => ipcRenderer.invoke("relay:hub-uninstall-reporter"),
 +});
 +
  contextBridge.exposeInMainWorld("desktopBridge", {
@@ -156,7 +184,7 @@ index a00f440c..0935b162 100644
 +  },
    {
      // Prefixed because the slider control already owns the `appearance-contrast` id.
-@@ -1776,7 +1790,7 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1776,7 +1790,14 @@ const SETTINGS_SEARCH_ITEMS = [
    {
      id: "remote-environments",
 -    title: msg("Environments"),
@@ -164,6 +192,13 @@ index a00f440c..0935b162 100644
      to: "/settings/connections",
 -    searchTerms: [msg("add pair backend host code ssh config agent tunnel saved t3 connect")],
 +    searchTerms: [msg("environments health machines add pair backend host code ssh config agent tunnel saved t3 connect")],
++  },
++  {
++    id: "relay-hub",
++    title: msg("Machines hub"),
++    to: "/settings/connections",
++    searchTerms: [msg("hub tailscale alerts theme sync mcp monitor reporter background service")],
++    desktopOnly: true,
    },
    {
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx

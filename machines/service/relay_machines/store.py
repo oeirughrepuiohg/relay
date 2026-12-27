@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import secrets
+import sys
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from mcp.server.mcpserver.exceptions import ToolError
+
+from ._lock import file_lock
 
 
 class HarnessError(ToolError):
@@ -22,11 +24,25 @@ NOTE_CATEGORIES = ("software", "purpose", "config", "hardware", "issue", "other"
 DEVICE_FIELDS = ("host", "ssh_user", "ssh_port", "description", "tags", "os")
 
 
+def default_data_dir() -> Path:
+    if env := os.environ.get("RELAY_MACHINES_DATA_DIR"):
+        return Path(env).expanduser()
+    if env := os.environ.get("RELAY_MACHINES_DB"):
+        return Path(env).expanduser().parent
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        return base / "relay-machines"
+    if xdg := os.environ.get("XDG_DATA_HOME"):
+        return Path(xdg).expanduser() / "relay-machines"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "relay-machines"
+    return Path.home() / ".local" / "share" / "relay-machines"
+
+
 def default_db_path() -> Path:
     if env := os.environ.get("RELAY_MACHINES_DB"):
         return Path(env).expanduser()
-    base = Path(os.environ.get("XDG_DATA_HOME", "~/.local/share")).expanduser()
-    return base / "relay-machines" / "devices.json"
+    return default_data_dir() / "devices.json"
 
 
 def now() -> str:
@@ -48,8 +64,7 @@ class Store:
     @contextmanager
     def _locked(self, write: bool) -> Iterator[dict[str, Any]]:
         lock_path = self.path.with_suffix(".lock")
-        with open(lock_path, "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        with file_lock(lock_path, exclusive=write):
             data = self._read()
             yield data
             if write:
@@ -58,11 +73,11 @@ class Store:
     def _read(self) -> dict[str, Any]:
         if not self.path.exists():
             return {"version": 1, "devices": {}}
-        return json.loads(self.path.read_text())
+        return json.loads(self.path.read_text(encoding="utf-8"))
 
     def _write(self, data: dict[str, Any]) -> None:
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".devices-")
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
             f.write("\n")
         os.replace(tmp, self.path)

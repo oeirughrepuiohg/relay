@@ -321,3 +321,104 @@ it("matches hubless Tailscale machines by IP and supports Connect all with defau
     vi.unstubAllGlobals();
   }
 });
+
+it("discovers and connects to a hub from the embedded Machines hub setup dialog", async () => {
+  const setEnabled = vi.fn();
+  let hubState = {
+    configured: false,
+    configUrl: null as string | null,
+    baseUrl: null as string | null,
+    dashboardUrl: null as string | null,
+    mcpUrl: null as string | null,
+    host: null as string | null,
+    reachable: false,
+    error: null as string | null,
+    hubDevice: null as string | null,
+    selfDevice: null as string | null,
+    machinesCount: null as number | null,
+    alertsCount: null as number | null,
+    themeSync: null as boolean | null,
+    isHostedHere: false,
+    localHub: {
+      platform: "darwin",
+      installed: false,
+      running: false,
+      healthy: false,
+      host: "100.64.0.10",
+      port: 8765,
+      url: "http://studio.tail.example:8765",
+      machinesUrl: "http://studio.tail.example:8765/machines",
+      mcpUrl: "http://studio.tail.example:8765/mcp",
+      dataDir: "/tmp/relay-machines",
+      logPath: "/tmp/relay-machines/logs/hub.log",
+      reporterInstalled: false,
+      tailscaleAvailable: true,
+      tailscaleIp: "100.64.0.10",
+      tailscaleName: "studio",
+      tailscaleDns: "studio.tail.example",
+      uvAvailable: true,
+      pythonAvailable: true,
+      pythonVersion: "3.13.0",
+      canInstall: true,
+      bundledSource: true,
+    },
+  };
+  const hubConnect = vi.fn(async (url: string) => {
+    hubState = {
+      ...hubState,
+      configured: true,
+      configUrl: `${url}/machines`,
+      baseUrl: url,
+      dashboardUrl: `${url}/`,
+      mcpUrl: `${url}/mcp`,
+      host: "debian-stick:8765",
+      reachable: true,
+      hubDevice: "debian-stick",
+      selfDevice: "studio",
+      machinesCount: 3,
+      alertsCount: 0,
+      themeSync: true,
+    };
+    return JSON.stringify({ ok: true, status: hubState });
+  });
+  vi.stubGlobal("desktopBridge", { getLocalEnvironmentEnabled: () => true });
+  vi.stubGlobal("relayMachines", {
+    snapshot: async () => "[]",
+    hubStatus: async () => JSON.stringify(hubState),
+    hubScan: async () =>
+      JSON.stringify([
+        {
+          name: "debian-stick",
+          host: "debian-stick.tail.example",
+          baseUrl: "http://debian-stick.tail.example:8765",
+          machinesUrl: "http://debian-stick.tail.example:8765/machines",
+          mcpUrl: "http://debian-stick.tail.example:8765/mcp",
+          dashboardUrl: "http://debian-stick.tail.example:8765/",
+          hubDevice: "debian-stick",
+          machinesCount: 3,
+          alertsCount: 0,
+          themeSync: true,
+        },
+      ]),
+    hubConnect,
+    hubDisconnect: async () => JSON.stringify({ ok: true, status: hubState }),
+    hubSetupLocal: async () => JSON.stringify({ ok: true, status: hubState }),
+    hubControlLocal: async () => JSON.stringify({ ok: true, status: hubState }),
+    hubInstallReporter: async () => JSON.stringify({ ok: true, status: hubState }),
+    hubUninstallReporter: async () => JSON.stringify({ ok: true, status: hubState }),
+  });
+  try {
+    await using screen = await render(<Machines setEnabled={setEnabled} />);
+    await expect.element(screen.getByRole("button", { name: "Set up hub" })).toBeVisible();
+    await screen.getByRole("button", { name: "Set up hub" }).click();
+    await expect.element(page.getByText("debian-stick")).toBeVisible();
+    await page.getByRole("button", { name: "Connect", exact: true }).first().click();
+    expect(hubConnect).toHaveBeenCalledWith("http://debian-stick.tail.example:8765");
+    await expect.element(page.getByRole("button", { name: "Open dashboard" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Enable reporting" })).toBeVisible();
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect.element(screen.getByRole("button", { name: "Manage hub" })).toBeVisible();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

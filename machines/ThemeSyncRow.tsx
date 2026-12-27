@@ -1,6 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useGT } from "gt-react";
+import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { HubSetupDialog } from "./HubSettings";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useRelayThemeSync } from "./themeSync";
@@ -8,6 +10,7 @@ import { useRelayThemeSync } from "./themeSync";
 export function ThemeSyncRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
+  const [hubDialogOpen, setHubDialogOpen] = useState(false);
   const {
     available,
     globalEnabled,
@@ -29,11 +32,15 @@ export function ThemeSyncRow() {
   if (!available) return null;
 
   const isUnavailable = phase === "unconfigured" || phase === "unsupported";
+  const canOpenHubSetup =
+    typeof window !== "undefined" && typeof window.relayMachines?.hubStatus === "function";
   const otherDevices = knownDevices.filter((name) => name !== selfDevice);
 
   let globalDescription: string;
   if (phase === "unconfigured") {
-    globalDescription = gt`Configure Relay Machines (~/.config/relay/machines.json) to sync themes across desktops.`;
+    globalDescription = canOpenHubSetup
+      ? gt`Connect or start a Relay Machines hub to sync themes across desktops.`
+      : gt`Configure Relay Machines (~/.config/relay/machines.json) to sync themes across desktops.`;
   } else if (phase === "unsupported") {
     globalDescription = gt`Update the Relay Machines service to enable theme syncing.`;
   } else if (phase === "offline") {
@@ -68,14 +75,24 @@ export function ThemeSyncRow() {
         {...searchableSetting("theme-sync")}
         description={globalDescription}
         control={
-          <Switch
-            checked={globalEnabled}
-            disabled={isUnavailable}
-            onCheckedChange={(checked) => setGlobalEnabled(Boolean(checked))}
-            aria-label={gt`Sync theme across machines`}
-          />
+          <div className="flex items-center gap-2">
+            {phase === "unconfigured" && canOpenHubSetup ? (
+              <Button size="xs" variant="outline" onClick={() => setHubDialogOpen(true)}>
+                {gt`Set up hub`}
+              </Button>
+            ) : null}
+            <Switch
+              checked={globalEnabled}
+              disabled={isUnavailable}
+              onCheckedChange={(checked) => setGlobalEnabled(Boolean(checked))}
+              aria-label={gt`Sync theme across machines`}
+            />
+          </div>
         }
       />
+      {canOpenHubSetup ? (
+        <HubSetupDialog open={hubDialogOpen} onOpenChange={setHubDialogOpen} />
+      ) : null}
       {!isUnavailable ? (
         <SettingsRow
           {...searchableSetting("theme-sync-device")}

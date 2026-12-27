@@ -93,6 +93,7 @@ import {
 } from "./ConnectionsSettings.logic";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
+import { HubSettingsSection } from "./HubSettings";
 import { useEnvironmentTransportLabel } from "./EnvironmentRow";
 import {
   LinkEnvironmentDialog,
@@ -1708,6 +1709,10 @@ export function MachinesUnifiedView({
           ) : null}
         </SettingsGroup>
       )}
+
+      {desktopBridge ? (
+        <HubSettingsSection initialOpen={initialHashTarget === "relay-hub"} />
+      ) : null}
 
       <section className="space-y-2">
         <h2 className="px-1 text-base font-semibold">

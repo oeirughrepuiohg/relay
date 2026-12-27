@@ -6,10 +6,14 @@ services:
     restart: unless-stopped
     network_mode: host
     environment:
-      HUB_HOST: ${TS_IP:?provide the Tailscale IP}
+      HUB_HOST: ${TS_IP:-}
+      HUB_PORT: ${HUB_PORT:-8765}
       NTFY_URL: ${NTFY_URL:-}
     volumes:
-      - /srv/relay-machines:/data
+      - ${DATA_DIR:-relay-machines-data}:/data
       - /var/run/tailscale:/var/run/tailscale
     labels:
       com.centurylinklabs.watchtower.enable: "false"
+
+volumes:
+  relay-machines-data:

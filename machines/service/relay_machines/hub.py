@@ -1,6 +1,8 @@
 """The hub: one HTTP service on the tailnet serving
   POST /report      reporter ingestion (machine identified by its Tailscale IP)
-  /machines         desktop discovery and monitoring
+  GET  /machines    desktop discovery and monitoring
+  GET  /health      hub identity and readiness check
+  GET  /report.py   standalone cross-platform reporter script
   GET/PUT /theme    optional theme sync across Relay desktops
   /mcp              MCP over streamable HTTP for agents
   /                 web dashboard (view devices, edit descriptions/tags, prune notes)
@@ -10,18 +12,20 @@ Only tailnet nodes owned by allowed logins may connect (default: the hub node's 
 from __future__ import annotations
 
 import html
+import importlib.util
 import json
 import logging
 import os
 import threading
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
 import uvicorn
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
 from . import server, tailnet
 from .health import ALWAYS_ON_TAG
@@ -36,6 +40,29 @@ from .theme_sync import (
 log = logging.getLogger("relay-machines.hub")
 mcp, store, health = server.mcp, server.store, server.health
 theme_sync = ThemeSyncStore(store.path.parent)
+
+
+def _locate_report_script() -> Path | None:
+    """Locate standalone report.py whether running from source, Docker, or installed wheel."""
+    sibling = Path(__file__).resolve().parent.parent / "report.py"
+    if sibling.is_file():
+        return sibling
+    spec = importlib.util.find_spec("report")
+    if spec and spec.origin and Path(spec.origin).is_file():
+        return Path(spec.origin)
+    return None
+
+
+def _load_report_module() -> Any | None:
+    path = _locate_report_script()
+    if path is None:
+        return None
+    spec = importlib.util.spec_from_file_location("relay_machines_report_standalone", path)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 # ---- access control -----------------------------------------------------
@@ -84,13 +111,49 @@ def _device_for_node(node: str, report: dict[str, Any]) -> str:
     """Registry name for a reporting node; auto-registers unknown nodes."""
     tail = tailnet.peers()
     for d in store.list():
-        if d["name"] == node or (t := tailnet.match(d, tail)) and (t["dns_name"].split(".")[0].lower() == node or t["hostname"].lower() == node):
+        if d["name"] == node or (t := tailnet.match(d, tail)) and (
+            t["dns_name"].split(".")[0].lower() == node or t["hostname"].lower() == node
+        ):
             if not d.get("os") or d["os"] != report.get("os"):
                 store.update(d["name"], os=report.get("os"))
             return d["name"]
     store.add(node, node, os=report.get("os"), description="")
     store.add_note(node, "Auto-registered when its reporter first checked in. Ask the user for a description.", "other", "hub")
     return node
+
+
+@mcp.custom_route("/health", methods=["GET"])
+async def health_route(request: Request) -> Response:
+    """Lightweight hub identity and readiness probe for Relay desktops."""
+    self_device = _resolve_caller_device(request.scope["state"]["node"])
+    info = tailnet.self_info() or {}
+    return JSONResponse(
+        {
+            "ok": True,
+            "service": "relay-machines",
+            "version": 1,
+            "hub_device": info.get("name"),
+            "hub_dns": info.get("dns_name"),
+            "self_device": self_device,
+            "machines_count": len(store.list()),
+            "alerts_count": len(health.active_alerts()),
+            "theme_sync": True,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@mcp.custom_route("/report.py", methods=["GET"])
+async def report_script_route(request: Request) -> Response:
+    """Serve the standalone stdlib-only reporter script so other machines can set up in one command."""
+    path = _locate_report_script()
+    if path is None:
+        return PlainTextResponse("report.py not bundled with this hub installation\n", status_code=404)
+    return PlainTextResponse(
+        path.read_text(encoding="utf-8"),
+        media_type="text/x-python; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @mcp.custom_route("/report", methods=["POST"])
@@ -112,10 +175,10 @@ async def machines(request: Request) -> Response:
     for device in store.list():
         view = server._view(device, tail, full=False)
         name = device["name"]
-        report = health.latest(name) or {}
-        memory = report.get("memory") or {}
-        load = report.get("load") or []
-        disk = max(report.get("disks") or [], key=lambda d: d["used_pct"], default=None)
+        rep = health.latest(name) or {}
+        memory = rep.get("memory") or {}
+        load = rep.get("load") or []
+        disk = max(rep.get("disks") or [], key=lambda d: d["used_pct"], default=None)
         peer = tailnet.match(device, tail)
         ipv4 = next((ip for ip in view["tailscale_ips"] if ":" not in ip), None)
         result.append({
@@ -124,7 +187,7 @@ async def machines(request: Request) -> Response:
                     "port": device.get("ssh_port")} if ipv4 else None,
             "dns": peer["dns_name"] if peer else None,
             "name": name, "os": view["os"], "online": view["online"],
-            "last_report": view["last_report"], "hostname": report.get("hostname"),
+            "last_report": view["last_report"], "hostname": rep.get("hostname"),
             "load": load[0] if load else None, "ram": memory.get("total_gb"),
             "available": memory.get("available_gb"),
             "disk": {"mount": disk["mount"], "used": disk["used_pct"],
@@ -218,7 +281,8 @@ h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:24px 0 8px}.muted{colo
 table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 textarea,input[type=text]{width:100%;font:inherit;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
 button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:6px;padding:4px 10px;cursor:pointer}
-button.danger{color:var(--crit)}details summary{cursor:pointer;color:var(--muted)}code{font-size:13px}
+button.danger{color:var(--crit)}details summary{cursor:pointer;color:var(--muted)}code,pre{font-size:13px}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px;overflow-x:auto;margin:6px 0 12px}
 """
 
 
@@ -256,8 +320,19 @@ async def index(request: Request) -> Response:
                   f"<div class=muted style='font-size:13px'>{tags} report {E(v['last_report'] or 'never')} · {len(d['notes'])} notes</div></div>")
     evs = "".join(f"<tr><td class=muted>{time.strftime('%m-%d %H:%M', time.localtime(e['ts']))}</td><td>{E(e['device'])}</td>"
                   f"<td>{E(e['kind'])}</td><td>{E(e['message'])}</td></tr>" for e in health.events(limit=15))
+    hub_base = f"{request.url.scheme}://{request.headers.get('host', 'localhost:8765')}"
+    setup_html = (
+        f"<details class=card style='margin-top:16px'><summary>Connect Relay &amp; report from other machines</summary>"
+        f"<div style='margin-top:10px' class=muted>In Relay, open <b>Settings &rarr; Machines &rarr; Hub</b> and connect to <code>{E(hub_base)}</code> (or click Scan tailnet).</div>"
+        f"<div style='margin-top:8px'><b>MCP URL</b>: <code>{E(hub_base)}/mcp</code></div>"
+        f"<div style='margin-top:8px'><b>Quick reporter test (macOS / Linux)</b></div>"
+        f"<pre>curl -fsSL {E(hub_base)}/report.py | python3 - --hub {E(hub_base)}</pre>"
+        f"<div><b>Quick reporter test (Windows PowerShell)</b></div>"
+        f"<pre>irm {E(hub_base)}/report.py | python - --hub {E(hub_base)}</pre>"
+        f"</details>"
+    )
     return page("Devices", f"<h1>Devices</h1><div class=muted>{len(store.list())} machines · {len(health.active_alerts())} active alerts</div>"
-                f"<div class=grid>{cards}</div><h2>Recent events</h2><table>{evs or '<tr><td class=muted>none yet</td></tr>'}</table>")
+                f"{setup_html}<div class=grid>{cards}</div><h2>Recent events</h2><table>{evs or '<tr><td class=muted>none yet</td></tr>'}</table>")
 
 
 @mcp.custom_route("/d/{name}", methods=["GET"])
@@ -333,13 +408,66 @@ def _watchdog() -> None:
             log.exception("watchdog failed")
 
 
-def run() -> None:
+def _self_report_enabled() -> bool:
+    raw = os.environ.get("HUB_SELF_REPORT")
+    if raw is not None:
+        return raw.strip().lower() not in ("0", "false", "no", "off")
+    # Default ON for native installs so the hub host reports itself immediately; OFF inside Docker.
+    return not Path("/.dockerenv").exists()
+
+
+def _self_reporter_loop() -> None:
+    mod = _load_report_module()
+    if mod is None:
+        return
+    last_full = 0.0
+    while True:
+        try:
+            info = tailnet.self_info()
+            if info and info.get("name"):
+                now = time.time()
+                do_full = (now - last_full) >= 3600
+                body = mod.collect(do_full)
+                name = _device_for_node(info["name"], body)
+                health.ingest(name, body, server.always_on(name))
+                if do_full:
+                    last_full = now
+        except Exception:  # noqa: BLE001
+            log.exception("self-report failed")
+        time.sleep(300)
+
+
+def resolve_bind_host(explicit_host: str | None = None) -> str:
+    host = (explicit_host or os.environ.get("HUB_HOST") or "").strip()
+    if host:
+        return host
+    detected = tailnet.self_ip()
+    if detected:
+        return detected
+    raise SystemExit("cannot determine Tailscale IP; start Tailscale or set HUB_HOST")
+
+
+def run(host: str | None = None, port: int | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    host = os.environ["HUB_HOST"]
-    port = int(os.environ.get("HUB_PORT", 8765))
+    bind_host = resolve_bind_host(host)
+    bind_port = int(port if port is not None else os.environ.get("HUB_PORT", 8765))
     logins = _allowed_logins()
-    log.info("hub on %s:%d, allowed logins: %s", host, port, ", ".join(sorted(logins)))
+    info = tailnet.self_info() or {}
+    display_host = info.get("name") or bind_host
+    log.info(
+        "hub on %s:%d (http://%s:%d), allowed logins: %s",
+        bind_host,
+        bind_port,
+        display_host,
+        bind_port,
+        ", ".join(sorted(logins)),
+    )
     # Tailnet access is enforced by TailnetGuard; Host-header checks would break MagicDNS/IP variants.
-    app = mcp.streamable_http_app(host=host, transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+    app = mcp.streamable_http_app(
+        host=bind_host,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
     threading.Thread(target=_watchdog, daemon=True).start()
-    uvicorn.run(TailnetGuard(app, logins), host=host, port=port, log_level="warning")
+    if _self_report_enabled():
+        threading.Thread(target=_self_reporter_loop, daemon=True).start()
+    uvicorn.run(TailnetGuard(app, logins), host=bind_host, port=bind_port, log_level="warning")

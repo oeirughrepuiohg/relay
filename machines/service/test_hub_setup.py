@@ -1,0 +1,156 @@
+"""Unit tests for cross-platform tailnet lookup, file locking, reporter, and service_ctl."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import report
+from relay_machines import service_ctl, tailnet
+from relay_machines._lock import file_lock
+
+
+SAMPLE_TS_STATUS = {
+    "BackendState": "Running",
+    "User": {
+        "101": {"LoginName": "Owner@Example.com"},
+        "202": {"LoginName": "other@example.com"},
+    },
+    "Self": {
+        "HostName": "Mac-Studio",
+        "DNSName": "mac-studio.tail.example.",
+        "UserID": 101,
+        "TailscaleIPs": ["100.64.0.10", "fd7a:115c:a1e0::10"],
+        "OS": "macOS",
+        "Online": True,
+    },
+    "Peer": {
+        "k1": {
+            "HostName": "win-pc",
+            "DNSName": "win-pc.tail.example.",
+            "UserID": 101,
+            "TailscaleIPs": ["100.64.0.11"],
+            "OS": "windows",
+            "Online": True,
+        },
+        "k2": {
+            "HostName": "friend",
+            "DNSName": "friend.tail.example.",
+            "UserID": 202,
+            "TailscaleIPs": ["100.64.0.99"],
+            "OS": "linux",
+            "Online": True,
+        },
+    },
+}
+
+
+class TailnetCrossPlatformTests(unittest.TestCase):
+    def test_status_falls_back_to_cli_when_socket_unavailable(self) -> None:
+        with (
+            mock.patch.object(tailnet, "_localapi", side_effect=OSError("no unix socket")),
+            mock.patch.object(tailnet, "_run_tailscale", return_value=json.dumps(SAMPLE_TS_STATUS)) as run_cli,
+        ):
+            st = tailnet.status()
+            self.assertEqual(st["Self"]["HostName"], "Mac-Studio")
+            run_cli.assert_called_once_with(["status", "--json"])
+
+    def test_whois_falls_back_to_cli_whois_then_status(self) -> None:
+        whois_json = json.dumps({
+            "Node": {"ComputedName": "Win-PC", "Name": "win-pc.tail.example."},
+            "UserProfile": {"LoginName": "Owner@Example.com"},
+        })
+        with (
+            mock.patch.object(tailnet, "_localapi", side_effect=OSError("no socket")),
+            mock.patch.object(tailnet, "_run_tailscale", return_value=whois_json) as run_cli,
+        ):
+            who = tailnet.whois("100.64.0.11")
+            self.assertEqual(who, {"name": "win-pc", "login": "Owner@Example.com"})
+            run_cli.assert_called_once_with(["whois", "--json", "100.64.0.11"])
+
+        # When CLI whois also fails, match from status() peers/self.
+        with (
+            mock.patch.object(tailnet, "_localapi", side_effect=OSError("no socket")),
+            mock.patch.object(tailnet, "_run_tailscale", return_value=None),
+            mock.patch.object(tailnet, "status", return_value=SAMPLE_TS_STATUS),
+        ):
+            self.assertEqual(
+                tailnet.whois("100.64.0.10"),
+                {"name": "mac-studio", "login": "Owner@Example.com"},
+            )
+            self.assertEqual(
+                tailnet.whois("100.64.0.11"),
+                {"name": "win-pc", "login": "Owner@Example.com"},
+            )
+            self.assertIsNone(tailnet.whois("192.0.2.55"))
+
+    def test_self_info_and_self_ip(self) -> None:
+        with mock.patch.object(tailnet, "status", return_value=SAMPLE_TS_STATUS):
+            info = tailnet.self_info()
+            assert info is not None
+            self.assertEqual(info["name"], "mac-studio")
+            self.assertEqual(info["dns_name"], "mac-studio.tail.example")
+            self.assertEqual(info["ipv4"], "100.64.0.10")
+            self.assertEqual(info["login"], "owner@example.com")
+            self.assertEqual(tailnet.self_ip(), "100.64.0.10")
+
+        with mock.patch.object(tailnet, "status", return_value={"BackendState": "Stopped", "Self": {}}):
+            self.assertIsNone(tailnet.self_info())
+            self.assertIsNone(tailnet.self_ip())
+
+
+class FileLockTests(unittest.TestCase):
+    def test_file_lock_exclusive_and_shared(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "test.lock"
+            with file_lock(lock_path, exclusive=True):
+                self.assertTrue(lock_path.exists())
+            with file_lock(lock_path, exclusive=False):
+                self.assertTrue(lock_path.exists())
+
+
+class ServiceCtlRenderTests(unittest.TestCase):
+    def test_renders_mac_linux_and_windows_service_definitions(self) -> None:
+        py = Path("/opt/relay/venv/bin/python")
+        dd = Path("/var/lib/relay-machines")
+
+        plist = service_ctl.render_mac_hub_plist(py, dd, 8765, ntfy_url="https://ntfy.sh/test")
+        self.assertEqual(plist["Label"], service_ctl.MAC_HUB_LABEL)
+        self.assertEqual(plist["ProgramArguments"], [str(py), "-m", "relay_machines", "serve"])
+        self.assertEqual(plist["EnvironmentVariables"]["HUB_PORT"], "8765")
+        self.assertEqual(plist["EnvironmentVariables"]["NTFY_URL"], "https://ntfy.sh/test")
+        self.assertTrue(plist["RunAtLoad"])
+        self.assertTrue(plist["KeepAlive"])
+
+        unit = service_ctl.render_linux_hub_unit(py, dd, 8765, host="100.64.0.10")
+        self.assertIn("ExecStart=/opt/relay/venv/bin/python -m relay_machines serve", unit)
+        self.assertIn('Environment="HUB_HOST=100.64.0.10"', unit)
+        self.assertIn("WantedBy=default.target", unit)
+
+        cmd = service_ctl.render_windows_hub_launcher(Path(r"C:\relay\python.exe"), Path(r"C:\relay\data"), 8765)
+        self.assertIn('set "HUB_PORT=8765"', cmd)
+        self.assertIn("-m relay_machines serve", cmd)
+
+    def test_ephemeral_python_detection(self) -> None:
+        self.assertTrue(service_ctl._is_ephemeral_python("/Users/me/.cache/uv/archive-v0/abc/bin/python"))
+        self.assertTrue(service_ctl._is_ephemeral_python(r"C:\Users\me\AppData\Local\Temp\uv\python.exe"))
+        self.assertFalse(service_ctl._is_ephemeral_python("/Users/me/Library/Application Support/relay-machines/venv/bin/python"))
+
+
+class ReporterTests(unittest.TestCase):
+    def test_collect_returns_expected_fields(self) -> None:
+        snap = report.collect(full=False)
+        self.assertEqual(snap["reporter_version"], report.VERSION)
+        self.assertIsInstance(snap["hostname"], str)
+        self.assertIsInstance(snap["disks"], list)
+        self.assertIsInstance(snap["memory"], dict)
+        self.assertIsInstance(snap["load"], list)
+        self.assertIsInstance(snap["collected_at"], int)
+
+
+if __name__ == "__main__":
+    unittest.main()

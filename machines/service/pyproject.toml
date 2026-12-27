@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "relay-machines"
+version = "0.2.0"
+description = "Optional Tailscale hub for Relay machine health, alerts, theme sync, and MCP registry."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=2.3.0,<3",
+]
+
+[project.scripts]
+relay-machines = "relay_machines.cli:main"
+
+[tool.setuptools]
+packages = ["relay_machines"]
+py-modules = ["report"]

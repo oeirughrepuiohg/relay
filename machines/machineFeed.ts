@@ -1,8 +1,8 @@
 import { execFile as execFileCallback } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export type Machine = {
   id: string;
@@ -53,7 +53,46 @@ export type ThemeSyncPushResult =
   | { status: "conflict"; record: ThemeSyncRecord }
   | { status: "ok"; record: ThemeSyncRecord };
 
-type MachinesConfig = { url: string; themeUrl?: string };
+export type MachinesConfig = { url: string; themeUrl?: string };
+
+export type NormalizedHubUrls = {
+  baseUrl: string;
+  machinesUrl: string;
+  healthUrl: string;
+  mcpUrl: string;
+  dashboardUrl: string;
+  host: string;
+};
+
+export type HubProbeResult =
+  | ({
+      ok: true;
+      hubDevice: string | null;
+      hubDns: string | null;
+      selfDevice: string | null;
+      machinesCount: number;
+      alertsCount: number;
+      themeSync: boolean | null;
+    } & NormalizedHubUrls)
+  | {
+      ok: false;
+      error: string;
+      baseUrl?: string;
+      machinesUrl?: string;
+    };
+
+export type DiscoveredHub = {
+  name: string;
+  host: string;
+  baseUrl: string;
+  machinesUrl: string;
+  mcpUrl: string;
+  dashboardUrl: string;
+  hubDevice: string | null;
+  machinesCount: number;
+  alertsCount: number;
+  themeSync: boolean | null;
+};
 
 type TailscalePeerStatus = {
   ID?: unknown;
@@ -116,10 +155,68 @@ const TAILSCALE_CANDIDATES: readonly string[] =
       ];
 
 const configPath = join(homedir(), ".config", "relay", "machines.json");
+const DEFAULT_HUB_PORT = 8765;
 let pending: Promise<Machine[] | null | "offline"> | undefined;
 let nextCheck = 0;
 let pendingThemePull: Promise<ThemeSyncPullResult> | undefined;
 let cachedTailscaleBin: string | undefined;
+
+export function invalidateMachineSnapshotCache(): void {
+  pending = undefined;
+  nextCheck = 0;
+  pendingThemePull = undefined;
+}
+
+export function normalizeHubUrl(rawInput: string): NormalizedHubUrls {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    throw new Error("Enter a hub hostname, IP address, or URL.");
+  }
+  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)
+    ? trimmed
+    : `http://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    throw new Error("Invalid hub URL.");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Hub URL must use http:// or https://.");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Hub URL must not include credentials.");
+  }
+  if (!parsed.hostname) {
+    throw new Error("Hub URL is missing a hostname.");
+  }
+  const hasExplicitPort = parsed.port !== "";
+  const cleanedPath = parsed.pathname.replace(/\/+$/, "");
+  if (
+    !hasExplicitPort &&
+    parsed.protocol === "http:" &&
+    (cleanedPath === "" || cleanedPath === "/machines")
+  ) {
+    parsed.port = String(DEFAULT_HUB_PORT);
+  }
+  const basePath = cleanedPath.endsWith("/machines")
+    ? cleanedPath.slice(0, -"/machines".length)
+    : cleanedPath.endsWith("/health")
+      ? cleanedPath.slice(0, -"/health".length)
+      : cleanedPath.endsWith("/mcp")
+        ? cleanedPath.slice(0, -"/mcp".length)
+        : cleanedPath;
+  const origin = `${parsed.protocol}//${parsed.host}`;
+  const baseUrl = `${origin}${basePath}`;
+  return {
+    baseUrl,
+    machinesUrl: `${baseUrl}/machines`,
+    healthUrl: `${baseUrl}/health`,
+    mcpUrl: `${baseUrl}/mcp`,
+    dashboardUrl: `${baseUrl}/`,
+    host: parsed.host,
+  };
+}
 
 function defaultExecFile(
   file: string,
@@ -383,8 +480,8 @@ export async function discoverTailscaleMachines(
   return null;
 }
 
-async function readMachinesConfig(): Promise<MachinesConfig | null> {
-  const raw = await readFile(configPath, "utf8").catch((error) => {
+export async function readMachinesConfig(path = configPath): Promise<MachinesConfig | null> {
+  const raw = await readFile(path, "utf8").catch((error) => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   });
@@ -399,6 +496,188 @@ async function readMachinesConfig(): Promise<MachinesConfig | null> {
       ? { themeUrl: parsed.themeUrl }
       : {}),
   };
+}
+
+export async function writeMachinesConfig(rawUrl: string, path = configPath): Promise<NormalizedHubUrls> {
+  const normalized = normalizeHubUrl(rawUrl);
+  await mkdir(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(tmp, `${JSON.stringify({ url: normalized.machinesUrl }, null, 2)}\n`, "utf8");
+  await rename(tmp, path);
+  if (path === configPath) {
+    invalidateMachineSnapshotCache();
+  }
+  return normalized;
+}
+
+export async function clearMachinesConfig(path = configPath): Promise<void> {
+  await rm(path, { force: true });
+  if (path === configPath) {
+    invalidateMachineSnapshotCache();
+  }
+}
+
+export async function probeHub(
+  rawUrl: string,
+  timeoutMs = 4000,
+  fetchFn: typeof fetch = fetch,
+): Promise<HubProbeResult> {
+  let urls: NormalizedHubUrls;
+  try {
+    urls = normalizeHubUrl(rawUrl);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Invalid hub URL." };
+  }
+
+  try {
+    const healthResp = await fetchFn(urls.healthUrl, {
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (healthResp.status === 403) {
+      return {
+        ok: false,
+        error: "Hub rejected this device (not signed into the hub owner's Tailscale account).",
+        baseUrl: urls.baseUrl,
+        machinesUrl: urls.machinesUrl,
+      };
+    }
+    if (healthResp.ok) {
+      const payload: unknown = await healthResp.json().catch(() => null);
+      if (isRecord(payload) && payload.ok === true && payload.service === "relay-machines") {
+        return {
+          ok: true,
+          ...urls,
+          hubDevice: typeof payload.hub_device === "string" ? payload.hub_device : null,
+          hubDns: typeof payload.hub_dns === "string" ? payload.hub_dns : null,
+          selfDevice: typeof payload.self_device === "string" ? payload.self_device : null,
+          machinesCount: typeof payload.machines_count === "number" ? payload.machines_count : 0,
+          alertsCount: typeof payload.alerts_count === "number" ? payload.alerts_count : 0,
+          themeSync: typeof payload.theme_sync === "boolean" ? payload.theme_sync : true,
+        };
+      }
+    }
+    if (healthResp.status !== 404 && healthResp.status !== 405 && !healthResp.ok) {
+      return {
+        ok: false,
+        error: `Hub returned HTTP ${healthResp.status}.`,
+        baseUrl: urls.baseUrl,
+        machinesUrl: urls.machinesUrl,
+      };
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      error: `Could not reach hub at ${urls.baseUrl} (${message}).`,
+      baseUrl: urls.baseUrl,
+      machinesUrl: urls.machinesUrl,
+    };
+  }
+
+  // Fallback for older hub deployments that only expose /machines (no /health yet).
+  try {
+    const machinesResp = await fetchFn(urls.machinesUrl, {
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (machinesResp.status === 403) {
+      return {
+        ok: false,
+        error: "Hub rejected this device (not signed into the hub owner's Tailscale account).",
+        baseUrl: urls.baseUrl,
+        machinesUrl: urls.machinesUrl,
+      };
+    }
+    if (!machinesResp.ok) {
+      return {
+        ok: false,
+        error: `Hub returned HTTP ${machinesResp.status}.`,
+        baseUrl: urls.baseUrl,
+        machinesUrl: urls.machinesUrl,
+      };
+    }
+    const list: unknown = await machinesResp.json();
+    if (!Array.isArray(list) || list.some((m) => !isRecord(m) || typeof m.name !== "string" || !Array.isArray(m.alerts))) {
+      return {
+        ok: false,
+        error: "Address responded, but it does not look like a Relay Machines hub.",
+        baseUrl: urls.baseUrl,
+        machinesUrl: urls.machinesUrl,
+      };
+    }
+    const alertsCount = list.reduce(
+      (sum, item) => sum + (Array.isArray((item as { alerts?: unknown[] }).alerts) ? (item as { alerts: unknown[] }).alerts.length : 0),
+      0,
+    );
+    return {
+      ok: true,
+      ...urls,
+      hubDevice: null,
+      hubDns: null,
+      selfDevice: null,
+      machinesCount: list.length,
+      alertsCount,
+      themeSync: null,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      error: `Could not reach hub at ${urls.baseUrl} (${message}).`,
+      baseUrl: urls.baseUrl,
+      machinesUrl: urls.machinesUrl,
+    };
+  }
+}
+
+export async function scanTailnetForHubs(
+  deps: {
+    discoverTailscale?: () => Promise<Machine[] | null>;
+    probe?: (url: string, timeoutMs?: number) => Promise<HubProbeResult>;
+    port?: number;
+  } = {},
+): Promise<DiscoveredHub[]> {
+  const discover = deps.discoverTailscale ?? (() => discoverTailscaleMachines());
+  const probe = deps.probe ?? ((url, timeoutMs) => probeHub(url, timeoutMs));
+  const port = deps.port ?? DEFAULT_HUB_PORT;
+  const peers = await discover().catch(() => null);
+  if (!peers || peers.length === 0) return [];
+
+  const online = peers.filter((machine) => machine.online === true);
+  const results = await Promise.all(
+    online.map(async (machine): Promise<DiscoveredHub | null> => {
+      const targetHost =
+        machine.dns ||
+        machine.ips?.find((ip) => isIP(ip) === 4) ||
+        machine.ssh?.host;
+      if (!targetHost) return null;
+      const hostExpr = targetHost.includes(":") && !targetHost.startsWith("[") ? `[${targetHost}]` : targetHost;
+      const res = await probe(`http://${hostExpr}:${port}`, 2000);
+      if (!res.ok) return null;
+      return {
+        name: res.hubDevice || machine.name,
+        host: targetHost,
+        baseUrl: res.baseUrl,
+        machinesUrl: res.machinesUrl,
+        mcpUrl: res.mcpUrl,
+        dashboardUrl: res.dashboardUrl,
+        hubDevice: res.hubDevice,
+        machinesCount: res.machinesCount,
+        alertsCount: res.alertsCount,
+        themeSync: res.themeSync,
+      };
+    }),
+  );
+
+  const seen = new Set<string>();
+  const found: DiscoveredHub[] = [];
+  for (const item of results) {
+    if (!item || seen.has(item.baseUrl)) continue;
+    seen.add(item.baseUrl);
+    found.push(item);
+  }
+  return found;
 }
 
 async function fetchHubMachines(config: MachinesConfig): Promise<Machine[]> {

@@ -1,3 +1,3 @@
-from .hub import run
+from .cli import main
 
-run()
+main()

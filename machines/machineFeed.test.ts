@@ -1,10 +1,19 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { summarizeMachineHealth } from "../../app/machineTray.ts";
 import {
+  clearMachinesConfig,
   discoverTailscaleMachines,
   mergeMachines,
+  normalizeHubUrl,
   parseTailscaleStatus,
+  probeHub,
+  readMachinesConfig,
   resolveMachineSnapshot,
+  scanTailnetForHubs,
+  writeMachinesConfig,
   type Machine,
 } from "./machineFeed.ts";
 
@@ -481,5 +490,133 @@ describe("summarizeMachineHealth", () => {
     const summarized = summarizeMachineHealth(withTwoAlerts);
     expect(summarized?.summary).toBe("1/2 online · 2 alerts");
     expect(summarized?.alerts.map((a) => a.level)).toEqual(["critical", "warning"]);
+  });
+});
+
+describe("normalizeHubUrl, probeHub, scanTailnetForHubs, and machines.json I/O", () => {
+  it("normalizes bare hostnames, IPs, custom ports, and /machines URLs", () => {
+    expect(normalizeHubUrl("monitor")).toEqual({
+      baseUrl: "http://monitor:8765",
+      machinesUrl: "http://monitor:8765/machines",
+      healthUrl: "http://monitor:8765/health",
+      mcpUrl: "http://monitor:8765/mcp",
+      dashboardUrl: "http://monitor:8765/",
+      host: "monitor:8765",
+    });
+    expect(normalizeHubUrl("100.64.0.10:9000/machines")).toMatchObject({
+      baseUrl: "http://100.64.0.10:9000",
+      machinesUrl: "http://100.64.0.10:9000/machines",
+      mcpUrl: "http://100.64.0.10:9000/mcp",
+    });
+    expect(normalizeHubUrl("https://hub.tail.example")).toMatchObject({
+      baseUrl: "https://hub.tail.example",
+      machinesUrl: "https://hub.tail.example/machines",
+    });
+    expect(() => normalizeHubUrl("")).toThrow();
+    expect(() => normalizeHubUrl("http://user:pass@monitor:8765")).toThrow();
+    expect(() => normalizeHubUrl("ftp://monitor")).toThrow();
+  });
+
+  it("probes /health first and falls back to /machines for older hubs", async () => {
+    const modernFetch = vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toBe("http://monitor:8765/health");
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          service: "relay-machines",
+          hub_device: "monitor",
+          hub_dns: "monitor.tail.example",
+          self_device: "mac-studio",
+          machines_count: 3,
+          alerts_count: 1,
+          theme_sync: true,
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const modern = await probeHub("monitor", 2000, modernFetch);
+    expect(modern).toMatchObject({
+      ok: true,
+      baseUrl: "http://monitor:8765",
+      hubDevice: "monitor",
+      machinesCount: 3,
+      alertsCount: 1,
+      themeSync: true,
+    });
+
+    const legacyFetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/health")) {
+        return new Response("not found", { status: 404 });
+      }
+      return new Response(JSON.stringify([sampleHubMachine()]), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const legacy = await probeHub("monitor", 2000, legacyFetch);
+    expect(legacy).toMatchObject({
+      ok: true,
+      machinesCount: 1,
+      alertsCount: 0,
+      themeSync: null,
+    });
+
+    const forbiddenFetch = vi.fn(async () => new Response("forbidden", { status: 403 })) as unknown as typeof fetch;
+    const forbidden = await probeHub("monitor", 2000, forbiddenFetch);
+    expect(forbidden.ok).toBe(false);
+    if (!forbidden.ok) {
+      expect(forbidden.error).toContain("Tailscale account");
+    }
+  });
+
+  it("scans online Tailscale peers for running hubs and skips offline ones", async () => {
+    const probedUrls: string[] = [];
+    const found = await scanTailnetForHubs({
+      discoverTailscale: async () => [
+        sampleHubMachine({ id: "a", name: "mac-studio", dns: "mac-studio.tail.example", online: true }),
+        sampleHubMachine({ id: "b", name: "offline-box", dns: "offline.tail.example", online: false }),
+        sampleHubMachine({ id: "c", name: "debian-stick", dns: "debian-stick.tail.example", online: true }),
+      ],
+      probe: async (url) => {
+        probedUrls.push(url);
+        if (url.includes("debian-stick")) {
+          return {
+            ok: true,
+            ...normalizeHubUrl(url),
+            hubDevice: "debian-stick",
+            hubDns: "debian-stick.tail.example",
+            selfDevice: "mac-studio",
+            machinesCount: 4,
+            alertsCount: 0,
+            themeSync: true,
+          };
+        }
+        return { ok: false, error: "refused" };
+      },
+    });
+    expect(probedUrls).toEqual([
+      "http://mac-studio.tail.example:8765",
+      "http://debian-stick.tail.example:8765",
+    ]);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({
+      name: "debian-stick",
+      baseUrl: "http://debian-stick.tail.example:8765",
+      machinesCount: 4,
+    });
+  });
+
+  it("writes, reads, and clears machines.json cleanly", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "relay-hub-cfg-"));
+    const cfgFile = join(dir, "relay", "machines.json");
+    try {
+      expect(await readMachinesConfig(cfgFile)).toBeNull();
+      const written = await writeMachinesConfig("monitor", cfgFile);
+      expect(written.machinesUrl).toBe("http://monitor:8765/machines");
+      expect(await readMachinesConfig(cfgFile)).toEqual({ url: "http://monitor:8765/machines" });
+      await clearMachinesConfig(cfgFile);
+      expect(await readMachinesConfig(cfgFile)).toBeNull();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

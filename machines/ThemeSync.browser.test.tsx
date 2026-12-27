@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { setAppearanceMode, setTheme } from "~/hooks/useTheme";
 import {
@@ -223,4 +224,61 @@ it("shows guidance and disables global toggle when Relay Machines is unconfigure
     .element(screen.getByText(/Configure Relay Machines/))
     .toBeVisible();
   expect(screen.getByRole("switch", { name: /Sync theme on this device/ }).query()).toBeNull();
+});
+
+it("offers an inline Set up hub button when hub setup IPC is available and unconfigured", async () => {
+  window.relayMachines = {
+    snapshot: async () => "null",
+    themePull: vi.fn(async () => JSON.stringify({ status: "unconfigured" })),
+    themePush: vi.fn(async () => JSON.stringify({ status: "unconfigured" })),
+    hubStatus: vi.fn(async () =>
+      JSON.stringify({
+        configured: false,
+        configUrl: null,
+        baseUrl: null,
+        dashboardUrl: null,
+        mcpUrl: null,
+        host: null,
+        reachable: false,
+        error: null,
+        hubDevice: null,
+        selfDevice: null,
+        machinesCount: null,
+        alertsCount: null,
+        themeSync: null,
+        isHostedHere: false,
+        localHub: {
+          platform: "darwin",
+          installed: false,
+          running: false,
+          healthy: false,
+          host: "100.64.0.10",
+          port: 8765,
+          url: "http://studio.tail.example:8765",
+          machinesUrl: "http://studio.tail.example:8765/machines",
+          mcpUrl: "http://studio.tail.example:8765/mcp",
+          dataDir: "/tmp/relay-machines",
+          logPath: "/tmp/relay-machines/logs/hub.log",
+          reporterInstalled: false,
+          tailscaleAvailable: true,
+          tailscaleIp: "100.64.0.10",
+          tailscaleName: "studio",
+          tailscaleDns: "studio.tail.example",
+          uvAvailable: true,
+          pythonAvailable: true,
+          pythonVersion: "3.13.0",
+          canInstall: true,
+          bundledSource: true,
+        },
+      }),
+    ),
+    hubScan: vi.fn(async () => "[]"),
+  };
+  stopSync = startRelayThemeSync();
+
+  await using screen = await render(<ThemeSyncRow />);
+  const setupButton = screen.getByRole("button", { name: "Set up hub" });
+  await expect.element(setupButton).toBeVisible();
+  await setupButton.click();
+  await expect.element(page.getByRole("button", { name: "Host hub on this device" })).toBeVisible();
 });

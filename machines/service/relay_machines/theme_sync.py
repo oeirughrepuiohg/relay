@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from ._lock import file_lock
 
 MAX_THEME_SYNC_BYTES = 2_500_000
 MAX_CUSTOM_THEMES = 64
@@ -145,7 +146,7 @@ class ThemeSyncStore:
     def _read(self) -> dict[str, Any]:
         if not self.path.exists():
             return _empty_record()
-        data = json.loads(self.path.read_text())
+        data = json.loads(self.path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or not isinstance(data.get("revision"), int):
             return _empty_record()
         record = _empty_record()
@@ -166,22 +167,18 @@ class ThemeSyncStore:
 
     def _write(self, data: dict[str, Any]) -> None:
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".theme-sync-")
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
             f.write("\n")
         os.replace(tmp, self.path)
 
     def get(self) -> dict[str, Any]:
-        lock_path = self.path.with_suffix(".lock")
-        with open(lock_path, "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_SH)
+        with file_lock(self.path.with_suffix(".lock"), exclusive=False):
             return self._read()
 
     def update_config(self, raw_config: Any) -> dict[str, Any]:
         enabled, devices = validate_config_patch(raw_config)
-        lock_path = self.path.with_suffix(".lock")
-        with open(lock_path, "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with file_lock(self.path.with_suffix(".lock"), exclusive=True):
             data = self._read()
             changed = False
             if enabled is not None and data["enabled"] != enabled:
@@ -210,9 +207,7 @@ class ThemeSyncStore:
             not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0
         ):
             raise ThemeSyncValidationError("expectedRevision must be a non-negative integer")
-        lock_path = self.path.with_suffix(".lock")
-        with open(lock_path, "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with file_lock(self.path.with_suffix(".lock"), exclusive=True):
             data = self._read()
             if not data["enabled"] or data["devices"].get(caller, True) is False:
                 raise ThemeSyncConflictError(dict(data))

@@ -52,7 +52,7 @@ When Tailscale is running, Relay discovers computers and servers on your tailnet
 
 ### Optional hub service
 
-Machines works without a server. For alerts while your desktops are closed, health readings, theme sync or an MCP machine registry, run the [Relay Machines hub](machines/service/README.md) on an always-on Linux host.
+Machines works without a server. For alerts while your desktops are closed, health readings, theme sync or an MCP machine registry, open **Settings → Machines → Set up hub** in Relay to scan your tailnet, connect to an existing hub, or host one on any always-on macOS, Linux, or Windows computer. See the [Relay Machines hub guide](machines/service/README.md) for standalone CLI and Docker setup.
 
 ## Building from source
 

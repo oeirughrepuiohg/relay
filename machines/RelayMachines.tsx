@@ -71,7 +71,23 @@ declare global {
       snapshot: () => Promise<string>;
       themePull?: () => Promise<string>;
       themePush?: (payload: string) => Promise<string>;
+      hubStatus?: () => Promise<string>;
+      hubScan?: () => Promise<string>;
+      hubConnect?: (url: string) => Promise<string>;
+      hubDisconnect?: () => Promise<string>;
+      hubSetupLocal?: (payload: string) => Promise<string>;
+      hubControlLocal?: (action: string) => Promise<string>;
+      hubInstallReporter?: (url: string) => Promise<string>;
+      hubUninstallReporter?: () => Promise<string>;
     };
+  }
+}
+
+const machineFeedListeners = new Set<() => void>();
+
+export function notifyMachineFeedChanged(): void {
+  for (const listener of machineFeedListeners) {
+    listener();
   }
 }
 
@@ -452,10 +468,15 @@ export function useMachineFeed() {
       }
     }
     void refresh();
+    const onFeedChanged = () => {
+      void refresh();
+    };
+    machineFeedListeners.add(onFeedChanged);
     const timer = setInterval(() => void refresh(), 60000);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       stopped = true;
+      machineFeedListeners.delete(onFeedChanged);
       clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
