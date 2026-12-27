@@ -8,7 +8,14 @@
 
 Unofficial desktop fork of [T3 Code](https://github.com/pingdotgg/t3code). Independent of T3 Tools, Inc. and neither endorsed nor maintained by them.
 
-Relay adds expandable edit cards, checkpoint previews, activity details and sidebar change counts. The source is distributed as a patch against the exact upstream Git commit in `upstream`. The desktop workflow checks out that source, applies the Relay patches and support files, runs `brand.py` and builds Electron packages from source. See the workflow for build commands and tool versions.
+## What’s different from T3 Code?
+
+- Expand an edit in chat to see exactly which lines changed, even when only a saved checkpoint is available.
+- See how many lines each thread added or removed right in the sidebar.
+- Find computers on your Tailscale network automatically and manage connections and agent access in [Machines](#machines).
+- Check machine status from the menu bar or system tray. Open an alert to start a troubleshooting thread with the relevant readings already included.
+- Sync themes and light or dark mode across computers with the [optional hub](#optional-hub-service).
+- Relay disables automatic analytics and crash reports to T3. You can still [export diagnostics](#privacy) yourself.
 
 ## Downloads
 
@@ -58,3 +65,7 @@ When configured, Relay uses the hub's health reports and merges any additional l
 On the Linux host, open `machines/service`, set `TS_IP` to its Tailscale IPv4 address in a private `.env` and run `docker compose up -d --build`. Set `NTFY_URL` there if you use ntfy. Data lives in `/srv/relay-machines`. The service uses the local Tailscale socket to check caller identity and defaults to the owner's devices. Keep the endpoint on the tailnet.
 
 Schedule `python3 report.py --hub http://monitor:8765` on each monitored machine every five minutes, replacing `monitor` with the host name. Add `--full` hourly for inventory. Agents connect through `/mcp`. The desktop only needs `/machines` (and `/theme` if you enable theme sync).
+
+## Building from source
+
+The source is distributed as a patch against the exact upstream Git commit in `upstream`. The desktop workflow checks out that source, applies the Relay patches and support files, runs `brand.py` and builds Electron packages from source. See the [desktop workflow](.github/workflows/desktop.yml) for build commands and tool versions.
