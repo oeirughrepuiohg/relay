@@ -31,6 +31,10 @@ for directory in ("apps/server/src/config.ts", "apps/web/src", "apps/desktop/src
                           '  "!apps/desktop/prod-resources/apple-speech",\n  "!apps/desktop/prod-resources/apple-speech/**/*",\n  "!apps/desktop/resources/relay-hub",\n  "!apps/desktop/resources/relay-hub/**/*",\n  "!apps/desktop/prod-resources/relay-hub",\n  "!apps/desktop/prod-resources/relay-hub/**/*",',
                       )
                       .replace(
+                          'export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 90;',
+                          'export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 120;',
+                      )
+                      .replace(
                           '  {\n    from: "apps/desktop/prod-resources/resource-monitor",\n    to: "resource-monitor",\n  },\n] as const;',
                           '  {\n    from: "apps/desktop/prod-resources/resource-monitor",\n    to: "resource-monitor",\n  },\n  {\n    from: "apps/desktop/prod-resources/relay-hub",\n    to: "relay-hub",\n  },\n] as const;',
                       ))
@@ -49,6 +53,7 @@ for needle in (
     'name: options.platform === "mac" ? "t3code" : "relay-desktop",',
     'executableName: "relay-desktop"',
     '/usr/share/metainfo/io.github.oeirughrepuiohg.relay.metainfo.xml',
+    'export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 120;',
     'from: "apps/desktop/prod-resources/relay-hub"',
 ):
     if needle not in build_script:
