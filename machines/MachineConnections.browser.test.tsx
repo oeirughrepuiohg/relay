@@ -148,3 +148,80 @@ it("requires a choice for conflicting routes and keeps it across a rename withou
     vi.unstubAllGlobals();
   }
 });
+
+it("matches hubless Tailscale machines by IP and supports Connect all with default SSH settings", async () => {
+  const key = "relay:machine-associations:v1";
+  const setEnabled = vi.fn();
+  mock.connect.mockClear();
+  vi.stubGlobal("desktopBridge", {});
+  vi.stubGlobal("relayMachines", {
+    snapshot: async () =>
+      JSON.stringify([
+        {
+          id: "ts-remote",
+          name: "portable",
+          hostname: "portable",
+          dns: "portable.tail.example",
+          ssh: { host: "portable.tail.example", username: null, port: null },
+          ips: ["192.0.2.2"],
+          source: "tailscale",
+          os: "macOS",
+          online: true,
+          last_report: null,
+          alerts: [],
+        },
+        {
+          id: "ts-new",
+          name: "worker",
+          hostname: "worker",
+          dns: "worker.tail.example",
+          ssh: { host: "worker.tail.example", username: null, port: null },
+          ips: ["192.0.2.8"],
+          source: "tailscale",
+          os: "linux",
+          online: true,
+          last_report: null,
+          alerts: [],
+        },
+        {
+          id: "ts-offline",
+          name: "archive",
+          hostname: "archive",
+          dns: "archive.tail.example",
+          ssh: { host: "archive.tail.example", username: null, port: null },
+          ips: ["192.0.2.9"],
+          source: "tailscale",
+          os: "linux",
+          online: false,
+          last_report: "2d ago",
+          alerts: [],
+        },
+      ]),
+  });
+  try {
+    await using screen = await render(<MachineConnections setEnabled={setEnabled} />);
+    await expect
+      .element(screen.getByRole("combobox", { name: "Environment for portable" }))
+      .toHaveValue("remote");
+    await expect.element(screen.getByText(/Online · Not connected/)).toBeVisible();
+    await expect.element(screen.getByText(/linux · Tailscale/)).toBeVisible();
+    await expect.element(screen.getByText(/linux · Last seen 2d ago/)).toBeVisible();
+    expect(screen.getByText(/No report/).query()).toBeNull();
+
+    await screen.getByRole("button", { name: "Connect all" }).click();
+    await expect.element(page.getByText("Default user@worker.tail.example · Port 22")).toBeVisible();
+    await page.getByRole("button", { name: "Connect selected (1)" }).click();
+    expect(mock.connect).toHaveBeenCalledExactlyOnceWith({
+      label: "worker",
+      target: {
+        hostname: "worker.tail.example",
+        alias: "worker.tail.example",
+        username: null,
+        port: 22,
+      },
+    });
+  } finally {
+    localStorage.removeItem(key);
+    vi.unstubAllGlobals();
+  }
+});

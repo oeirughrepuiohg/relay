@@ -17,8 +17,9 @@ export interface MachineHealth {
 export const readMachineSnapshot = (): Promise<MachineSnapshot> => machineSnapshot();
 
 /**
- * Formats a Machine snapshot for the single desktop tray menu. A missing configuration (`null`)
- * hides the Machines section; an unreachable service still shows that Machines are unavailable.
+ * Formats a Machine snapshot for the single desktop tray menu. When neither a hub nor local
+ * Tailscale is available (`null`), the Machines section stays hidden; an unreachable configured
+ * hub without Tailscale fallback shows that Machines are unavailable.
  */
 export function summarizeMachineHealth(snapshot: MachineSnapshot): MachineHealth | null {
   if (snapshot === null) return null;
@@ -26,11 +27,12 @@ export function summarizeMachineHealth(snapshot: MachineSnapshot): MachineHealth
   const alerts = machines
     .flatMap((machine) => machine.alerts.map((alert) => ({ name: machine.name, ...alert })))
     .sort((a, b) => Number(b.level === "critical") - Number(a.level === "critical"));
+  const onlineCount = machines.filter((machine) => machine.online).length;
+  const alertSuffix =
+    alerts.length > 0 ? ` · ${alerts.length} ${alerts.length === 1 ? "alert" : "alerts"}` : "";
   const summary =
     snapshot === "offline"
       ? "Machines unavailable"
-      : `${machines.filter((machine) => machine.online).length}/${machines.length} online · ${alerts.length} ${
-          alerts.length === 1 ? "alert" : "alerts"
-        }`;
+      : `${onlineCount}/${machines.length} online${alertSuffix}`;
   return { summary, alerts };
 }

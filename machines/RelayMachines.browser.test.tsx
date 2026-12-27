@@ -139,3 +139,56 @@ it("dismisses sidebar notifications, lets the user pick an investigation model, 
     delete window.relayMachines;
   }
 });
+
+it("renders hubless Tailscale-discovered machines cleanly without 'No report'", async () => {
+  window.relayMachines = {
+    snapshot: async () =>
+      JSON.stringify([
+        {
+          id: "ts-mac",
+          name: "desk-mac",
+          hostname: "Desk-Mac",
+          dns: "desk-mac.tail.example",
+          ssh: { host: "desk-mac.tail.example", username: null, port: null },
+          ips: ["192.0.2.1"],
+          source: "tailscale",
+          os: "macOS",
+          online: true,
+          last_report: null,
+          load: null,
+          ram: null,
+          available: null,
+          disk: null,
+          alerts: [],
+        },
+        {
+          id: "ts-linux",
+          name: "archive",
+          hostname: "archive",
+          dns: "archive.tail.example",
+          ssh: { host: "archive.tail.example", username: null, port: null },
+          ips: ["192.0.2.2"],
+          source: "tailscale",
+          os: "linux",
+          online: false,
+          last_report: "3h ago",
+          load: null,
+          ram: null,
+          available: null,
+          disk: null,
+          alerts: [],
+        },
+      ]),
+  };
+  try {
+    await using screen = await render(<RelayMachines />);
+    await expect.element(screen.getByRole("button", { name: /1\/2 online/ })).toBeVisible();
+    await screen.getByRole("button", { name: /Machines/ }).click();
+    await expect.element(page.getByText(/macOS/)).toBeVisible();
+    await expect.element(page.getByText(/· Tailscale/)).toBeVisible();
+    await expect.element(page.getByText(/· Last seen 3h ago/)).toBeVisible();
+    expect(page.getByText(/No report/).query()).toBeNull();
+  } finally {
+    delete window.relayMachines;
+  }
+});

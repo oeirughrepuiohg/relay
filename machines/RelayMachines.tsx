@@ -52,15 +52,17 @@ export type Machine = {
   id: string;
   dns?: string | null;
   ssh?: { host: string; username: string | null; port: number | null } | null;
+  ips?: string[] | null;
+  source?: "hub" | "tailscale";
   name: string;
   hostname?: string | null;
   os: string | null;
   online: boolean | null;
   last_report: string | null;
-  load?: number;
-  ram?: number;
-  available?: number;
-  disk?: { mount: string; used: number; free: number };
+  load?: number | null;
+  ram?: number | null;
+  available?: number | null;
+  disk?: { mount: string; used: number; free: number } | null;
   alerts: Alert[];
 };
 declare global {
@@ -543,7 +545,15 @@ export function RelayMachines() {
     return env?.connection.phase === "connected" ? env.environmentId : undefined;
   };
   function action(device: Machine, alert: Alert) {
-    const { id: _id, alerts: _, ssh: _ssh, dns: _dns, ...details } = device;
+    const {
+      id: _id,
+      alerts: _,
+      ssh: _ssh,
+      dns: _dns,
+      ips: _ips,
+      source: _source,
+      ...details
+    } = device;
     return (
       <Investigate
         machine={device.name}
@@ -592,11 +602,19 @@ export function RelayMachines() {
               </Button>
             </div>
             <div className="max-h-[65vh] divide-y divide-border overflow-y-auto">
-              {ranked.length === 0 && <p>No machines registered.</p>}
+              {ranked.length === 0 && <p>No machines found.</p>}
               {ranked.map((d) => {
                 const id = match(d);
+                const statusLabel =
+                  d.source === "tailscale"
+                    ? d.last_report
+                      ? "Last seen " + d.last_report
+                      : "Tailscale"
+                    : d.last_report
+                      ? "Reported " + d.last_report
+                      : "No report";
                 return (
-                  <section key={d.name} className="space-y-1 py-3 text-xs wrap-anywhere">
+                  <section key={d.id || d.name} className="space-y-1 py-3 text-xs wrap-anywhere">
                     <div className="flex items-center justify-between gap-2">
                       <strong>{d.name}</strong>
                       <span className="text-muted-foreground">
@@ -605,10 +623,13 @@ export function RelayMachines() {
                       </span>
                     </div>
                     <p className="text-muted-foreground">
-                      {d.os}{" "}
-                      <span className="whitespace-nowrap">
-                        · {d.last_report ? "Reported " + d.last_report : "No report"}
-                      </span>
+                      {d.os ? (
+                        <>
+                          {d.os} <span className="whitespace-nowrap">· {statusLabel}</span>
+                        </>
+                      ) : (
+                        <span className="whitespace-nowrap">{statusLabel}</span>
+                      )}
                     </p>
                     {d.ram != null && (
                       <p>

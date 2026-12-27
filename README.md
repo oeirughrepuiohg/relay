@@ -29,27 +29,31 @@ Relay disables automatic telemetry, usage analytics, crash reporting, connection
 
 ## Machines
 
-Relay Machines runs on an always-on tailnet host. It collects health reports and keeps the registry, notes and alert history available when every desktop is closed. To connect a desktop, create `~/.config/relay/machines.json` with a trusted service URL. Keep this file private and outside the repository.
+Relay Machines works automatically over local Tailscale with zero setup. When Tailscale is running on your desktop, Relay discovers computers and servers on your tailnet (excluding phones, tablets, and external exit nodes), shows their online status in the sidebar, tray menu, and **Settings → Machines**, and matches them to your connected environments so you can connect and link agents directly.
 
-```json
-{"url":"http://monitor:8765/machines"}
-```
+The Relay status icon shows machine counts and any active alerts. The desktop preference for staying in the status area is independent of any monitoring service. Use **Open Relay** to return or **Quit Relay** to stop the desktop client. The menu refreshes every minute. Active thread counts come from connected environments with matching hostnames or Tailscale addresses.
 
-The Relay status icon shows machine counts and alerts. The desktop preference for staying in the status area is independent of the monitoring service. Use **Open Relay** to return or **Quit Relay** to stop the desktop client. The menu refreshes every minute. The report age shows when the machine last checked in. Active thread counts come from connected environments with matching hostnames. The service must be reachable without interactive sign-in.
-
-Open **Settings → Machines** or choose **Manage machines** from the sidebar. The list matches reports to known SSH routes, saved server addresses and hostnames. The map and connection list below it retain the existing pairing and routing controls.
+Open **Settings → Machines** or choose **Manage machines** from the sidebar. The list matches machines to known SSH routes, saved server addresses, Tailscale IPs, and hostnames. The map and connection list below it retain the existing pairing and routing controls.
 
 Relay remembers unique matches on this desktop by machine ID and environment ID. Use the **Environment** menu to correct a match, resolve an ambiguous address, or choose **Monitor only**. Changing this association does not grant access or delete a saved connection.
 
 - **Connect all** opens a review of online machines without a matching saved connection. Check the accounts and deselect any machines you only want to monitor. Confirming can install or start a remote server using your local SSH credentials.
 - **Automatically connect** turns a saved connection on or off for this desktop. New installations need their own authorized connections.
 - **Link agents** opens the access picker for a source machine. Select destinations, choose permissions and optionally link back where supported. Review or revoke links in Machines.
-- **Sync theme across machines** (in **Settings → Appearance**) syncs your selected theme, light/dark color scheme, split light/dark pairing, and custom themes through the Relay Machines service (`/theme`). It has both a global toggle (off by default) to turn theme syncing on or off across all machines and per-device toggles for this desktop and other registered machines. Enabling sync on a desktop adopts the hub's theme while preserving any local-only custom themes.
+- **Sync theme across machines** (in **Settings → Appearance**) syncs your selected theme, light/dark color scheme, split light/dark pairing, and custom themes through the optional Relay Machines hub (`/theme`). It has both a global toggle (off by default) to turn theme syncing on or off across all machines and per-device toggles for this desktop and other registered machines. Enabling sync on a desktop adopts the hub's theme while preserving any local-only custom themes.
 
 **Investigate** opens a dialog to pick the model and permissions (defaulting to the model and permissions configured in Settings) and starts a thread with the selected alert and relevant machine readings. It uses the default scratch workspace and asks for read-only diagnosis. Sidebar alert notifications can be dismissed without hiding the alert from the Machines list. Opening Machines alone never starts a thread. Existing sidebar resource warnings also offer Investigate without requiring a monitoring service.
 
-### Run the service
+### Optional hub service
+
+For 24/7 alerting when desktops are closed, non-T3 disk/RAM/CPU health history, theme syncing, and a fleet MCP registry for agents, you can optionally run the `machines/service` hub on an always-on tailnet host and create `~/.config/relay/machines.json` with its URL. Keep this file private and outside the repository.
+
+```json
+{"url":"http://monitor:8765/machines"}
+```
+
+When configured, Relay uses the hub's health reports and merges any additional local Tailscale computers not yet registered in the hub. If the hub is temporarily unreachable, Relay gracefully falls back to local Tailscale discovery instead of hiding your machines. The service must be reachable without interactive sign-in.
 
 On the Linux host, open `machines/service`, set `TS_IP` to its Tailscale IPv4 address in a private `.env` and run `docker compose up -d --build`. Set `NTFY_URL` there if you use ntfy. Data lives in `/srv/relay-machines`. The service uses the local Tailscale socket to check caller identity and defaults to the owner's devices. Keep the endpoint on the tailnet.
 
-Schedule `python3 report.py --hub http://monitor:8765` on each monitored machine every five minutes, replacing `monitor` with the host name. Add `--full` hourly for inventory. Agents connect through `/mcp`. The desktop only needs `/machines`.
+Schedule `python3 report.py --hub http://monitor:8765` on each monitored machine every five minutes, replacing `monitor` with the host name. Add `--full` hourly for inventory. Agents connect through `/mcp`. The desktop only needs `/machines` (and `/theme` if you enable theme sync).

@@ -1,4 +1,6 @@
+import { execFile as execFileCallback } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -8,6 +10,8 @@ export type Machine = {
   hostname: string | null;
   dns: string | null;
   ssh: { host: string; username: string | null; port: number | null } | null;
+  ips?: string[] | null;
+  source?: "hub" | "tailscale";
   os: string | null;
   online: boolean | null;
   last_report: string | null;
@@ -49,13 +53,337 @@ export type ThemeSyncPushResult =
   | { status: "conflict"; record: ThemeSyncRecord }
   | { status: "ok"; record: ThemeSyncRecord };
 
+type MachinesConfig = { url: string; themeUrl?: string };
+
+type TailscalePeerStatus = {
+  ID?: unknown;
+  NodeID?: unknown;
+  PublicKey?: unknown;
+  HostName?: unknown;
+  DNSName?: unknown;
+  OS?: unknown;
+  UserID?: unknown;
+  TailscaleIPs?: unknown;
+  Online?: unknown;
+  LastSeen?: unknown;
+  ShareeNode?: unknown;
+  InNetworkMap?: unknown;
+  Location?: unknown;
+  Tags?: unknown;
+};
+
+type TailscaleUserProfile = {
+  LoginName?: unknown;
+};
+
+type TailscaleStatusPayload = {
+  BackendState?: unknown;
+  Self?: TailscalePeerStatus | null;
+  Peer?: Record<string, TailscalePeerStatus> | null;
+  User?: Record<string, TailscaleUserProfile> | null;
+};
+
+export type ExecFileRunner = (
+  file: string,
+  args: readonly string[],
+  options: { timeout: number; maxBuffer: number; windowsHide: boolean },
+) => Promise<{ stdout: string }>;
+
+export type MachineSnapshotDeps = {
+  readConfig?: () => Promise<MachinesConfig | null>;
+  fetchHub?: (config: MachinesConfig) => Promise<Machine[]>;
+  discoverTailscale?: () => Promise<Machine[] | null>;
+};
+
 const MAX_THEME_PAYLOAD_BYTES = 2_500_000;
+const TAILSCALE_TIMEOUT_MS = 4_000;
+const TAILSCALE_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
+const EXCLUDED_TAILSCALE_OS = new Set(["ios", "android", "tvos", "watchos"]);
+const IGNORED_DEDUP_HOSTS = new Set(["localhost", "localhost.localdomain"]);
+const TAILSCALE_CANDIDATES: readonly string[] =
+  process.platform === "win32"
+    ? [
+        "tailscale",
+        "C:\\Program Files\\Tailscale\\tailscale.exe",
+        "C:\\Program Files (x86)\\Tailscale\\tailscale.exe",
+      ]
+    : [
+        "tailscale",
+        "/opt/homebrew/bin/tailscale",
+        "/usr/local/bin/tailscale",
+        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+        "/usr/bin/tailscale",
+      ];
+
 const configPath = join(homedir(), ".config", "relay", "machines.json");
 let pending: Promise<Machine[] | null | "offline"> | undefined;
 let nextCheck = 0;
 let pendingThemePull: Promise<ThemeSyncPullResult> | undefined;
+let cachedTailscaleBin: string | undefined;
 
-async function readMachinesConfig(): Promise<{ url: string; themeUrl?: string } | null> {
+function defaultExecFile(
+  file: string,
+  args: readonly string[],
+  options: { timeout: number; maxBuffer: number; windowsHide: boolean },
+): Promise<{ stdout: string }> {
+  return new Promise((resolve, reject) => {
+    execFileCallback(file, [...args], { ...options, encoding: "utf8" }, (error, stdout) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve({ stdout: typeof stdout === "string" ? stdout : String(stdout) });
+    });
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function trimDns(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value.trim().replace(/\.+$/, "");
+  return cleaned || null;
+}
+
+function formatRelativeAge(isoTimestamp: unknown, nowMs: number): string | null {
+  if (typeof isoTimestamp !== "string" || !isoTimestamp.trim()) return null;
+  const parsed = Date.parse(isoTimestamp);
+  // Ignore invalid timestamps and Go's zero time ("0001-01-01T00:00:00Z").
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  const seconds = Math.max(0, Math.floor((nowMs - parsed) / 1000));
+  if (seconds < 120) return `${seconds}s ago`;
+  if (seconds < 7200) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 172800) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim());
+}
+
+function resolveUserLogin(
+  users: Record<string, TailscaleUserProfile> | null | undefined,
+  userId: unknown,
+): string | null {
+  if (!users || (typeof userId !== "number" && typeof userId !== "string")) return null;
+  const profile = users[String(userId)];
+  if (!isRecord(profile) || typeof profile.LoginName !== "string") return null;
+  const login = profile.LoginName.trim().toLowerCase();
+  return login || null;
+}
+
+function shouldIncludeTailscaleNode(
+  node: TailscalePeerStatus,
+  isSelf: boolean,
+  selfUserId: unknown,
+  users: Record<string, TailscaleUserProfile> | null | undefined,
+): boolean {
+  const ips = stringList(node.TailscaleIPs);
+  if (ips.length === 0) return false;
+  if (node.ShareeNode === true) return false;
+  if (node.InNetworkMap === false) return false;
+  if (node.Location !== undefined && node.Location !== null) return false;
+
+  const osLower = typeof node.OS === "string" ? node.OS.trim().toLowerCase() : "";
+  if (osLower && EXCLUDED_TAILSCALE_OS.has(osLower)) return false;
+
+  const dns = trimDns(node.DNSName)?.toLowerCase() ?? "";
+  if (dns.endsWith(".mullvad.ts.net")) return false;
+
+  const tags = stringList(node.Tags).map((tag) => tag.toLowerCase());
+  if (tags.some((tag) => tag.includes("mullvad"))) return false;
+
+  const login = resolveUserLogin(users, node.UserID);
+  if (login === "mullvad") return false;
+
+  if (
+    !isSelf &&
+    selfUserId !== undefined &&
+    selfUserId !== null &&
+    node.UserID !== undefined &&
+    node.UserID !== null &&
+    String(node.UserID) !== String(selfUserId)
+  ) {
+    // Allow tailnet-owned tagged servers (e.g. tag:server); exclude other users' untagged personal devices.
+    const isTaggedServer = tags.length > 0 && (login === null || login === "tagged-devices");
+    if (!isTaggedServer) return false;
+  }
+
+  return true;
+}
+
+function mapTailscaleNode(
+  node: TailscalePeerStatus,
+  isSelf: boolean,
+  nowMs: number,
+): Machine | null {
+  const ips = stringList(node.TailscaleIPs);
+  if (ips.length === 0) return null;
+
+  const dns = trimDns(node.DNSName);
+  const hostname = typeof node.HostName === "string" && node.HostName.trim() ? node.HostName.trim() : null;
+  const ipv4 = ips.find((ip) => isIP(ip) === 4) ?? null;
+  const shortDns = dns ? dns.split(".")[0] || null : null;
+  const rawId =
+    (typeof node.ID === "string" && node.ID.trim()) ||
+    (typeof node.NodeID === "string" && node.NodeID.trim()) ||
+    (typeof node.PublicKey === "string" && node.PublicKey.trim()) ||
+    dns ||
+    hostname ||
+    ipv4 ||
+    ips[0];
+  if (!rawId) return null;
+
+  const name = shortDns || hostname || ipv4 || rawId;
+  const sshHost = dns || ipv4 || ips[0] || null;
+  const os = typeof node.OS === "string" && node.OS.trim() ? node.OS.trim() : null;
+  const online = isSelf ? true : typeof node.Online === "boolean" ? node.Online : null;
+  const last_report = online === false ? formatRelativeAge(node.LastSeen, nowMs) : null;
+
+  return {
+    id: rawId,
+    name,
+    hostname,
+    dns,
+    ssh: sshHost ? { host: sshHost, username: null, port: null } : null,
+    ips,
+    source: "tailscale",
+    os,
+    online,
+    last_report,
+    load: null,
+    ram: null,
+    available: null,
+    disk: null,
+    alerts: [],
+  };
+}
+
+export function parseTailscaleStatus(raw: unknown, nowMs = Date.now()): Machine[] | null {
+  if (!isRecord(raw)) return null;
+  const payload = raw as TailscaleStatusPayload;
+  if (payload.BackendState !== "Running") return null;
+  if (!isRecord(payload.Self)) return null;
+
+  const selfNode = payload.Self;
+  const selfUserId = selfNode.UserID;
+  const users = isRecord(payload.User) ? (payload.User as Record<string, TailscaleUserProfile>) : null;
+  const seenIds = new Set<string>();
+  const entries: Array<{ machine: Machine; isSelf: boolean }> = [];
+
+  const addNode = (node: TailscalePeerStatus, isSelf: boolean) => {
+    if (!shouldIncludeTailscaleNode(node, isSelf, selfUserId, users)) return;
+    const machine = mapTailscaleNode(node, isSelf, nowMs);
+    if (!machine || seenIds.has(machine.id)) return;
+    seenIds.add(machine.id);
+    entries.push({ machine, isSelf });
+  };
+
+  addNode(selfNode, true);
+  if (isRecord(payload.Peer)) {
+    for (const peer of Object.values(payload.Peer)) {
+      if (isRecord(peer)) addNode(peer, false);
+    }
+  }
+
+  if (entries.length === 0) return null;
+
+  entries.sort((a, b) => {
+    if (a.isSelf !== b.isSelf) return a.isSelf ? -1 : 1;
+    const aOnline = a.machine.online === true ? 1 : 0;
+    const bOnline = b.machine.online === true ? 1 : 0;
+    if (aOnline !== bOnline) return bOnline - aOnline;
+    return a.machine.name.localeCompare(b.machine.name, undefined, { sensitivity: "base" });
+  });
+
+  return entries.map((entry) => entry.machine);
+}
+
+function addDedupKey(target: Set<string>, raw: string | null | undefined) {
+  if (!raw) return;
+  const cleaned = raw.trim().replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
+  if (!cleaned || IGNORED_DEDUP_HOSTS.has(cleaned)) return;
+  target.add(cleaned);
+  // Split domain labels for hostnames/FQDNs, never for IPv4/IPv6 literals.
+  if (isIP(cleaned) === 0 && cleaned.includes(".")) {
+    const short = cleaned.split(".")[0];
+    if (short && !IGNORED_DEDUP_HOSTS.has(short)) {
+      target.add(short);
+    }
+  }
+}
+
+function machineDedupKeys(machine: Machine): Set<string> {
+  const keys = new Set<string>();
+  addDedupKey(keys, machine.name);
+  addDedupKey(keys, machine.hostname);
+  addDedupKey(keys, machine.dns);
+  addDedupKey(keys, machine.ssh?.host);
+  for (const ip of machine.ips ?? []) {
+    addDedupKey(keys, ip);
+  }
+  return keys;
+}
+
+export function mergeMachines(
+  hubMachines: readonly Machine[],
+  tailscaleMachines: readonly Machine[] | null,
+): Machine[] {
+  if (!tailscaleMachines || tailscaleMachines.length === 0) {
+    return [...hubMachines];
+  }
+  const hubKeys = new Set<string>();
+  for (const machine of hubMachines) {
+    for (const key of machineDedupKeys(machine)) {
+      hubKeys.add(key);
+    }
+  }
+  const extras = tailscaleMachines.filter((candidate) => {
+    for (const key of machineDedupKeys(candidate)) {
+      if (hubKeys.has(key)) return false;
+    }
+    return true;
+  });
+  return [...hubMachines, ...extras];
+}
+
+export async function discoverTailscaleMachines(
+  execRunner: ExecFileRunner = defaultExecFile,
+  candidates: readonly string[] = TAILSCALE_CANDIDATES,
+  nowMs = Date.now(),
+): Promise<Machine[] | null> {
+  const ordered =
+    cachedTailscaleBin && candidates.includes(cachedTailscaleBin)
+      ? [cachedTailscaleBin, ...candidates.filter((bin) => bin !== cachedTailscaleBin)]
+      : candidates;
+
+  for (const bin of ordered) {
+    try {
+      const { stdout } = await execRunner(bin, ["status", "--json"], {
+        timeout: TAILSCALE_TIMEOUT_MS,
+        maxBuffer: TAILSCALE_MAX_BUFFER_BYTES,
+        windowsHide: true,
+      });
+      const parsed: unknown = JSON.parse(stdout);
+      if (isRecord(parsed)) {
+        if (candidates === TAILSCALE_CANDIDATES) {
+          cachedTailscaleBin = bin;
+        }
+        return parseTailscaleStatus(parsed, nowMs);
+      }
+    } catch {
+      if (cachedTailscaleBin === bin && candidates === TAILSCALE_CANDIDATES) {
+        cachedTailscaleBin = undefined;
+      }
+    }
+  }
+  return null;
+}
+
+async function readMachinesConfig(): Promise<MachinesConfig | null> {
   const raw = await readFile(configPath, "utf8").catch((error) => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
@@ -73,6 +401,58 @@ async function readMachinesConfig(): Promise<{ url: string; themeUrl?: string } 
   };
 }
 
+async function fetchHubMachines(config: MachinesConfig): Promise<Machine[]> {
+  const response = await fetch(new URL(config.url), {
+    redirect: "error",
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) throw Error("Machines unavailable");
+  const machines = await response.json();
+  if (
+    !Array.isArray(machines) ||
+    machines.some(
+      (m) =>
+        typeof m?.name !== "string" ||
+        !Array.isArray(m.alerts) ||
+        m.alerts.some((a: Machine["alerts"][number]) => typeof a?.message !== "string"),
+    )
+  ) {
+    throw Error("Invalid machine report");
+  }
+  return (machines as Machine[]).map((machine) => ({ ...machine, source: "hub" as const }));
+}
+
+export async function resolveMachineSnapshot(
+  deps: MachineSnapshotDeps = {},
+): Promise<Machine[] | null | "offline"> {
+  const readConfig = deps.readConfig ?? readMachinesConfig;
+  const fetchHub = deps.fetchHub ?? fetchHubMachines;
+  const discoverTailscale = deps.discoverTailscale ?? (() => discoverTailscaleMachines());
+
+  let config: MachinesConfig | null;
+  try {
+    config = await readConfig();
+  } catch {
+    const fallback = await discoverTailscale().catch(() => null);
+    return fallback && fallback.length > 0 ? fallback : "offline";
+  }
+
+  if (config === null) {
+    const tailscale = await discoverTailscale().catch(() => null);
+    return tailscale && tailscale.length > 0 ? tailscale : null;
+  }
+
+  const [hubResult, tailscaleResult] = await Promise.allSettled([
+    fetchHub(config),
+    discoverTailscale(),
+  ]);
+  const tailscale = tailscaleResult.status === "fulfilled" ? tailscaleResult.value : null;
+  if (hubResult.status === "fulfilled") {
+    return mergeMachines(hubResult.value, tailscale);
+  }
+  return tailscale && tailscale.length > 0 ? tailscale : "offline";
+}
+
 export function themeSyncUrlFromMachinesUrl(rawUrl: string): URL {
   const url = new URL(rawUrl);
   const trimmedPath = url.pathname.replace(/\/+$/, "");
@@ -84,7 +464,7 @@ export function themeSyncUrlFromMachinesUrl(rawUrl: string): URL {
   return url;
 }
 
-function resolveThemeSyncUrl(config: { url: string; themeUrl?: string }): URL {
+function resolveThemeSyncUrl(config: MachinesConfig): URL {
   const url = config.themeUrl ? new URL(config.themeUrl) : themeSyncUrlFromMachinesUrl(config.url);
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw Error("Unsupported theme sync protocol");
@@ -130,27 +510,7 @@ function isThemeSyncRecord(value: unknown): value is ThemeSyncRecord {
 export function machineSnapshot() {
   if (pending && Date.now() < nextCheck) return pending;
   nextCheck = Date.now() + 30000;
-  pending = (async () => {
-    const config = await readMachinesConfig();
-    if (config === null) return null;
-    const response = await fetch(new URL(config.url), {
-      redirect: "error",
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!response.ok) throw Error("Machines unavailable");
-    const machines = await response.json();
-    if (
-      !Array.isArray(machines) ||
-      machines.some(
-        (m) =>
-          typeof m?.name !== "string" ||
-          !Array.isArray(m.alerts) ||
-          m.alerts.some((a: Machine["alerts"][number]) => typeof a?.message !== "string"),
-      )
-    )
-      throw Error("Invalid machine report");
-    return machines as Machine[];
-  })().catch(() => "offline" as const);
+  pending = resolveMachineSnapshot();
   return pending;
 }
 

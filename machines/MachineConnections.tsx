@@ -118,7 +118,7 @@ export function MachineConnections({ setEnabled }: Props) {
           const source = sources.find((s) => s.environmentId === saved?.environmentId);
           const others = targets.filter((id) => id !== source?.environmentId);
           return (
-            <div key={d.name} className="space-y-1 py-3">
+            <div key={d.id || d.name} className="space-y-1 py-3">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
@@ -139,7 +139,11 @@ export function MachineConnections({ setEnabled }: Props) {
                             ? "Paused"
                             : saved.connection.phase.charAt(0).toUpperCase() +
                               saved.connection.phase.slice(1)
-                          : "Monitored"}
+                          : choice === monitorOnly
+                            ? "Monitor only"
+                            : d.source === "tailscale"
+                              ? "Not connected"
+                              : "Monitored"}
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
@@ -147,7 +151,11 @@ export function MachineConnections({ setEnabled }: Props) {
                       d.os,
                       d.ram != null ? d.ram + " GB RAM" : null,
                       d.disk ? d.disk.used + "% disk used" : null,
-                      d.last_report,
+                      d.source === "tailscale"
+                        ? d.last_report
+                          ? "Last seen " + d.last_report
+                          : "Tailscale"
+                        : d.last_report,
                     ]
                       .filter(Boolean)
                       .join(" · ")}
