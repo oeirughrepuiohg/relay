@@ -214,10 +214,10 @@ index 00000000..c029110b
 +export function EditSummary(props: { id: string }): ReactElement | null;
 diff --git a/apps/web/src/components/chat/EditCards.jsx b/apps/web/src/components/chat/EditCards.jsx
 new file mode 100644
-index 00000000..c55b3251
+index 00000000..5fd7b553
 --- /dev/null
 +++ b/apps/web/src/components/chat/EditCards.jsx
-@@ -0,0 +1,624 @@
+@@ -0,0 +1,649 @@
 +import { useGT } from "gt-react";
 +import * as React from "react";
 +import { useCheckpointDiff, useTurnItemDetail } from "../../state/queries";
@@ -226,6 +226,9 @@ index 00000000..c55b3251
 +import { TimelineRowCtx } from "./timelineRowContext";
 +
 +const Cards = React.createContext(null);
++
++// A longer summary shows this many files until opened. One extra file is not worth a click.
++const SHOWN_FILES = 5;
 +
 +function counts(diff) {
 +  if (!diff) return {};
@@ -423,7 +426,9 @@ index 00000000..c55b3251
 +    () => byMessage({ timelineEntries, turnDiffSummaries, workspaceRoot, runningRunId }),
 +    [timelineEntries, turnDiffSummaries, workspaceRoot, runningRunId],
 +  );
-+  return React.createElement(Cards.Provider, { value }, children);
++  // Held here so an opened summary stays open when the virtualized timeline remounts its row.
++  const [opened] = React.useState(() => new Set());
++  return React.createElement(Cards.Provider, { value: { ...value, opened } }, children);
 +}
 +
 +function Stats({ file }) {
@@ -824,9 +829,13 @@ index 00000000..c55b3251
 +
 +export function EditSummary({ id }) {
 +  const gt = useGT();
-+  const card = React.use(Cards)?.cards.get(id);
++  const context = React.use(Cards);
++  const card = context?.cards.get(id);
++  const [open, setOpen] = React.useState(() => context?.opened.has(id) ?? false);
 +  if (!card) return null;
 +  const n = card.files.length;
++  const long = n > SHOWN_FILES + 1;
++  const files = long && !open ? card.files.slice(0, SHOWN_FILES) : card.files;
 +  return React.createElement(
 +    "section",
 +    {
@@ -839,14 +848,32 @@ index 00000000..c55b3251
 +      n + (n === 1 ? " file changed" : " files changed"),
 +      card.cumulative && " · cumulative edits",
 +    ),
-+    card.files.map((file) => React.createElement(Row, { key: file.path, file })),
++    files.map((file) => React.createElement(Row, { key: file.path, file })),
++    long &&
++      React.createElement(
++        "button",
++        {
++          type: "button",
++          "aria-expanded": open,
++          className:
++            "w-full cursor-pointer rounded-sm px-0.5 py-1 text-left text-muted-foreground hover:text-foreground",
++          onClick: () => {
++            if (open) context.opened.delete(id);
++            else context.opened.add(id);
++            setOpen(!open);
++          },
++        },
++        open ? "Show fewer files ⌃" : `Show ${n - SHOWN_FILES} more files ⌄`,
++      ),
 +  );
 +}
 diff --git a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-index b8e871d0..f5dba30c 100644
+index b8e871d0..02728e96 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-@@ -3282 +3282,278 @@ it("fills a secret request field that holds only whitespace from a composer past
+@@ -3280,3 +3280,313 @@ it("fills a secret request field that holds only whitespace from a composer past
+   expect(filled).toBe(true);
+   expect(input.value).toBe("sk-test-dummy-value");
  });
 +
 +it("opens an edit card from a saved checkpoint without any tool rows", async () => {
@@ -878,6 +905,39 @@ index b8e871d0..f5dba30c 100644
 +  await expect.element(row).toHaveAttribute("aria-expanded", "true");
 +  await row.click();
 +  await expect.element(row).toHaveAttribute("aria-expanded", "false");
++});
++
++it("folds a long files changed summary behind a toggle", async () => {
++  setup();
++  const runId = RunId.make("many-edits");
++  await using screen = await renderTimeline(
++    [message("Updated the files.", { role: "assistant", runId }, "many-finished")],
++    {
++      turnDiffSummaries: [
++        {
++          runId,
++          checkpointTurnCount: 1,
++          checkpointRef: CheckpointRef.make("many"),
++          status: "ready",
++          completedAt: CREATED_AT,
++          assistantMessageId: MessageId.make("many-finished"),
++          files: Array.from({ length: 9 }, (_, index) => ({
++            path: `src/file-${index}.ts`,
++            kind: "modified",
++            additions: 1,
++            deletions: 0,
++          })),
++        },
++      ],
++    },
++  );
++  expect(screen.text()).toContain("9 files changed");
++  expect(screen.text()).toContain("src/file-4.ts");
++  expect(screen.text()).not.toContain("src/file-5.ts");
++  await page.getByRole("button", { name: /Show 4 more files/ }).click();
++  expect(screen.text()).toContain("src/file-8.ts");
++  await page.getByRole("button", { name: /Show fewer files/ }).click();
++  expect(screen.text()).not.toContain("src/file-5.ts");
 +});
 +
 +it("fetches stripped file_change detail on expand and keeps files changed when checkpoint has no tracked files", async () => {
