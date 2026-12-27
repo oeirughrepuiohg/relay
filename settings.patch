@@ -1270,24 +1270,642 @@ index 6aa1af8..4845d4e 100644
    expect.soft(screen.container.textContent).toContain(upToDateNightly.currentVersion);
 +  expect.soft(screen.container.textContent).not.toContain("Update track");
    expect.soft(screen.container.textContent).not.toContain("still runs Stable");
+diff --git a/apps/web/src/components/settings/AccessClientsSettings.tsx b/apps/web/src/components/settings/AccessClientsSettings.tsx
+index a924fd5..93f7845 100644
+--- a/apps/web/src/components/settings/AccessClientsSettings.tsx
++++ b/apps/web/src/components/settings/AccessClientsSettings.tsx
+@@ -1,5 +1,4 @@
+ import { useAtomValue } from "@effect/atom-react";
+ import {
+-  accessColumns,
+   type AccessClientRow,
+   type AccessEnvironment,
+@@ -46,15 +45,12 @@ import {
+   type LucideIcon,
+   MonitorIcon,
+-  PlugIcon,
+-  PlusIcon,
+   SmartphoneIcon,
+   TabletIcon,
+ } from "lucide-react";
+-import { type CSSProperties, type ReactNode, useState } from "react";
++import { useState } from "react";
+ 
+ import { useClientSettings } from "../../hooks/useSettings";
+ import { useNowSecond } from "../../hooks/useNowSecond";
+ import { useNowMinute } from "../../hooks/useNowMinute";
+-import { cn } from "../../lib/utils";
+ import { appAtomRegistry } from "../../rpc/atomRegistry";
+ import { authEnvironment } from "../../state/auth";
+@@ -73,7 +69,4 @@ import {
+   DialogTitle,
+ } from "../ui/dialog";
+-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
+ import {
+   AccessRevokeDialog,
+@@ -85,5 +78,4 @@ import {
+ } from "./AccessRevokeDialog";
+ import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
+-import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
+ import { stackedThreadToast, toastManager } from "../ui/toast";
+ import { AccessScopeSummary, PairingLinkListRow } from "./AuthorizedClientsSettings";
+@@ -91,5 +83,5 @@ import { useBroadcastModeEnabled } from "../../hooks/useBroadcastMode";
+ import { accessEnvironmentsAtom, refreshAccess } from "./accessEnvironments";
+ import { SettingsGroup } from "./SettingsGroup";
+-import { SettingsRow, SettingsSection } from "./settingsLayout";
++import { SettingsRow, SettingsSearchTarget } from "./settingsLayout";
+ import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
+ 
+@@ -104,5 +96,5 @@ const CLIENT_ICONS: Record<AccessClientRow["deviceType"], LucideIcon> = {
+ };
+ 
+-function useAccessClients(environmentId: EnvironmentId | null) {
++function useAccessClients() {
+   const m = useMessages();
+   const { environments: known } = useEnvironments();
+@@ -111,9 +103,5 @@ function useAccessClients(environmentId: EnvironmentId | null) {
+   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
+   // Two machines can share a name; the picker tells them apart the same way.
+-  const inScope =
+-    environmentId === null
+-      ? reported
+-      : reported.filter((environment) => environment.environmentId === environmentId);
+-  const environments = inScope.map((environment) => {
++  const environments = reported.map((environment) => {
+     const presentation = known.find(
+       ({ environmentId }) => environmentId === environment.environmentId,
+@@ -131,33 +119,33 @@ function useAccessClients(environmentId: EnvironmentId | null) {
+ }
+ 
+-/** Every client once, with where it can connect, for one environment or for all of them. */
+ export function AccessClientsSettings(props: {
+-  readonly environmentId: EnvironmentId | null;
+-  /** Shows the environment a device waits on, where it can be approved. */
+   readonly onOpenRequest: (environmentId: EnvironmentId) => void;
+-  /** Asks which environment a new link is for. One environment brings its own `createLink`. */
+-  readonly onCreateLink: (environmentId: EnvironmentId) => void;
+-  readonly createLink?: ReactNode;
+-  /** What this page knows about sharing the links it created. */
+-  readonly sharing?: PairingLinkSharing;
++  readonly newestLink: { environmentId: EnvironmentId; linkId: string } | null;
++  readonly machineSharing: (id: EnvironmentId) => PairingLinkSharing;
+ }) {
+   const gt = useGT();
+   const m = useMessages();
+-  const access = useAccessClients(props.environmentId);
+-  const { environments, rows } = access;
++  const access = useAccessClients();
++  const { environments } = access;
++  const rows = access.rows.filter((row) => row.kind !== "self");
+   const [openKey, setOpenKey] = useState<string | null>(null);
+   // A link opens for sharing as soon as the environment lists it.
+   const [sharedLinkId, setSharedLinkId] = useState<string | null>(null);
+-  const newestLinkId = props.sharing?.newestLinkId ?? null;
+-  const newest = rows.find(({ kind, link }) => kind === "link" && link?.id === newestLinkId);
+-  if (newest !== undefined && newestLinkId !== sharedLinkId) {
+-    setSharedLinkId(newestLinkId);
++  const currentId = rows.find((r) => r.key === openKey)?.places[0]?.environment.environmentId;
++  const { newestLink } = props;
++  const newest =
++    newestLink &&
++    rows.find(
++      (row) =>
++        row.kind === "link" &&
++        row.link?.id === newestLink.linkId &&
++        row.places[0]?.environment.environmentId === newestLink.environmentId,
++    );
++  if (newest && newest.key !== sharedLinkId) {
++    setSharedLinkId(newest.key);
+     setOpenKey(newest.key);
+   }
+-  const columns = accessColumns(environments);
+   const [revokeStep, setRevokeStep] = useState<RevokeStep | null>(null);
+   const revocable = otherClientsTargets(environments, access.deviceKey);
+-  const linkable = environments.filter(({ online, canCreateLink }) => online && canCreateLink);
+-  const single = props.environmentId;
+   const unread = environments.filter(({ failure }) => failure !== null);
+   const emptyNote = rows.length > 0 ? null : emptyAccessNote(environments);
+@@ -175,92 +163,91 @@ export function AccessClientsSettings(props: {
+     else props.onOpenRequest(waiting.environment.environmentId);
+   };
+-  return (
++  const actions = (
++    <div className="flex flex-wrap items-center justify-end gap-2">
++      {revocable.length === 0 ? null : (
++        <Button
++          size="xs"
++          variant="destructive-outline"
++          onClick={() =>
++            setRevokeStep({
++              ...otherClientsRevocationCopy(revocable, m),
++              ...offerApproval(
++                revocable,
++                revocable.some(({ lists }) => revokesConnectDevices(lists)),
++                m,
++              ),
++              confirm: gt`Sign out all other clients`,
++              failed: false,
++              run: otherClientsRevokeRun(revocable, m),
++            })
++          }
++        >
++          {gt`Sign out all other clients`}
++        </Button>
++      )}
++    </div>
++  );
++  const content = (
+     <>
+-      <SettingsSection
+-        id={ALL_CLIENTS_SECTION_ID}
+-        title={gt`Clients`}
+-        description={gt`Every device and browser that can connect, and when each environment last saw it.`}
+-        headerAction={
+-          <div className="flex flex-wrap items-center justify-end gap-2">
+-            {single === null ? null : (
+-              <Button size="xs" variant="outline" onClick={() => openUseInAnotherApp(single)}>
+-                <PlugIcon aria-hidden className="size-3" />
+-                <T>Use in another app (MCP)</T>
+-              </Button>
+-            )}
+-            {revocable.length === 0 ? null : (
+-              <Button
+-                size="xs"
+-                variant="destructive-outline"
+-                onClick={() =>
+-                  setRevokeStep({
+-                    ...otherClientsRevocationCopy(revocable, m),
+-                    ...offerApproval(
+-                      revocable,
+-                      revocable.some(({ lists }) => revokesConnectDevices(lists)),
+-                      m,
+-                    ),
+-                    confirm: gt`Sign out all other clients`,
+-                    failed: false,
+-                    run: otherClientsRevokeRun(revocable, m),
+-                  })
+-                }
+-              >
+-                {gt`Sign out all other clients`}
+-              </Button>
+-            )}
+-            {single !== null ? (
+-              props.createLink
+-            ) : linkable.length === 0 ? null : (
+-              <Menu>
+-                <MenuTrigger render={<Button size="xs" />}>
+-                  <PlusIcon aria-hidden className="size-3" />
+-                  <T>Create link</T>
+-                </MenuTrigger>
+-                <MenuPopup align="end">
+-                  {linkable.map(({ environmentId, label, machine }) => (
+-                    <MenuItem key={environmentId} onClick={() => props.onCreateLink(environmentId)}>
+-                      <EnvironmentMachineIcon aria-hidden kind={machine} className="size-3.5" />
+-                      <span dir={textDirection(label)}>{label}</span>
+-                    </MenuItem>
+-                  ))}
+-                </MenuPopup>
+-              </Menu>
+-            )}
++      {unread.map(({ environmentId, label, failure, retrying }) => (
++        <SettingsRow
++          key={environmentId}
++          title={label}
++          description={gt`Couldn't check who has access`}
++          status={
++            <span className="block text-destructive">
++              {errorDisplayMessage(failure?.error, m) ?? gt`The environment request failed.`}
++            </span>
++          }
++          control={
++            <Button
++              size="xs"
++              variant="outline"
++              disabled={retrying}
++              onClick={() => refreshAccess(environmentId)}
++            >
++              {retrying ? gt`Checking…` : gt`Try again`}
++            </Button>
++          }
++        />
++      ))}
++      {rows.length > 0 ? (
++        rows.map((row) => (
++          <div
++            key={row.key}
++            data-broadcast-private
++            className="flex cursor-pointer flex-wrap items-center justify-between gap-2 px-3 py-2.5 hover:bg-muted/35 sm:px-4"
++            onClick={() => open(row)}
++          >
++            <ClientName row={row} />
++            <span className="min-w-0 truncate text-xs text-muted-foreground">
++              {row.places.map((place) => place.environment.label).join(", ")}
++              {row.places.length === 1 && row.places[0] ? (
++                <>
++                  {" · "}
++                  <AccessState row={row} environment={row.places[0].environment} />
++                </>
++              ) : null}
++            </span>
+           </div>
+-        }
+-      >
+-        {unread.map(({ environmentId, label, failure, retrying }) => (
+-          <SettingsRow
+-            key={environmentId}
+-            title={label}
+-            description={gt`Couldn't check who has access`}
+-            status={
+-              <span className="block text-destructive">
+-                {errorDisplayMessage(failure?.error, m) ?? gt`The environment request failed.`}
+-              </span>
+-            }
+-            control={
+-              <Button
+-                size="xs"
+-                variant="outline"
+-                disabled={retrying}
+-                onClick={() => refreshAccess(environmentId)}
+-              >
+-                {retrying ? gt`Checking…` : gt`Try again`}
+-              </Button>
+-            }
+-          />
+-        ))}
+-        {rows.length > 0 ? (
+-          <ClientsTable rows={rows} environments={columns} onOpen={open} />
+-        ) : empty === null ? null : (
+-          <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4" dir={textDirection(empty)}>
+-            {empty}
+-          </p>
+-        )}
+-      </SettingsSection>
++        ))
++      ) : empty === null ? null : (
++        <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4" dir={textDirection(empty)}>
++          {empty}
++        </p>
++      )}
++    </>
++  );
++  return (
++    <>
++      <SettingsSearchTarget id={ALL_CLIENTS_SECTION_ID} className="divide-y divide-border/50">
++        <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/25 px-3 py-2 text-xs font-medium text-muted-foreground sm:px-4">
++          <T>Paired devices &amp; links</T>
++          {actions}
++        </div>
++        {content}
++      </SettingsSearchTarget>
+       {notes.length > 0 ? (
+-        <div className="-mt-3.5 space-y-1 px-3 text-xs text-muted-foreground sm:px-4">
++        <div className="space-y-1 px-3 py-2 text-xs text-muted-foreground sm:px-4">
+           {notes.map((note) => (
+             <p key={note} dir={textDirection(note)}>
+@@ -278,5 +265,5 @@ export function AccessClientsSettings(props: {
+               clientKey={openKey}
+               access={access}
+-              sharing={props.sharing}
++              sharing={currentId ? props.machineSharing(currentId) : undefined}
+               onClose={() => setOpenKey(null)}
+             />
+@@ -288,111 +275,4 @@ export function AccessClientsSettings(props: {
+ }
+ 
+-function ClientsTable(props: {
+-  readonly rows: ReadonlyArray<AccessClientRow>;
+-  readonly environments: ReadonlyArray<AccessEnvironment>;
+-  readonly onOpen: (row: AccessClientRow) => void;
+-}) {
+-  const gt = useGT();
+-  const { environments } = props;
+-  const groups = [
+-    {
+-      title: gt`Devices`,
+-      rows: props.rows.filter(({ kind }) => kind !== "sessions" && kind !== "link"),
+-    },
+-    {
+-      title: gt`Other clients`,
+-      rows: props.rows.filter(({ kind }) => kind === "sessions"),
+-    },
+-    {
+-      title: gt`Pairing links`,
+-      rows: props.rows.filter(({ kind }) => kind === "link"),
+-    },
+-  ].filter(({ rows }) => rows.length > 0);
+-  return (
+-    <div
+-      className="overflow-hidden rounded-[inherit] [--table-min-width:calc(10rem+var(--environments)*8rem)] sm:[--table-min-width:calc(18rem+var(--environments)*8rem)]"
+-      style={{ "--environments": environments.length } as CSSProperties}
+-    >
+-      <Table layout="fixed" aria-label={gt`Clients`}>
+-        <colgroup>
+-          <col className="w-40 sm:w-72" />
+-          {environments.map(({ environmentId }) => (
+-            <col key={environmentId} />
+-          ))}
+-        </colgroup>
+-        <TableHeader>
+-          <TableRow>
+-            <StickyCell header>{gt`Client`}</StickyCell>
+-            {environments.map((environment) => (
+-              <TableHead key={environment.environmentId} scope="col">
+-                <SharedTooltipTrigger
+-                  render={
+-                    <span className="flex min-w-0 items-center gap-1.5">
+-                      <EnvironmentMachineIcon
+-                        aria-hidden
+-                        kind={environment.machine}
+-                        className="size-3.5 shrink-0 text-muted-foreground"
+-                      />
+-                      <span className="min-w-0 truncate" dir={textDirection(environment.label)}>
+-                        {environment.label}
+-                      </span>
+-                    </span>
+-                  }
+-                  label={environment.label}
+-                />
+-              </TableHead>
+-            ))}
+-          </TableRow>
+-        </TableHeader>
+-        {groups.map(({ title, rows }, index) => (
+-          <TableBody key={title} data-broadcast-private>
+-            {groups.length > 1 ? (
+-              <tr className={cn("border-b bg-muted/20", index > 0 && "border-t")}>
+-                <th
+-                  scope="rowgroup"
+-                  colSpan={environments.length + 1}
+-                  className="py-1.5 text-left font-medium text-muted-foreground"
+-                >
+-                  <span className="sticky left-0 px-3 sm:px-4">{title}</span>
+-                </th>
+-              </tr>
+-            ) : null}
+-            {rows.map((row) => (
+-              // The name's button is what keyboards and screen readers use; its click lands here.
+-              <TableRow
+-                key={row.key}
+-                className="group/row cursor-pointer"
+-                onClick={() => props.onOpen(row)}
+-              >
+-                <StickyCell>
+-                  <ClientName row={row} />
+-                </StickyCell>
+-                {environments.map((environment) => (
+-                  <TableCell key={environment.environmentId}>
+-                    <AccessState row={row} environment={environment} />
+-                  </TableCell>
+-                ))}
+-              </TableRow>
+-            ))}
+-          </TableBody>
+-        ))}
+-      </Table>
+-    </div>
+-  );
+-}
+-
+-/** Stays put while the environments scroll under it, so it paints the card's own background. */
+-function StickyCell(props: { readonly header?: boolean; readonly children: ReactNode }) {
+-  const Cell = props.header ? "th" : "td";
+-  return (
+-    <Cell
+-      {...(props.header ? { scope: "col" } : {})}
+-      className="sticky left-0 z-10 h-10 bg-background p-0 text-left align-middle font-medium text-foreground before:absolute before:inset-0 before:bg-card/40 after:absolute after:inset-0 group-hover/row:after:bg-muted/50"
+-    >
+-      <div className="relative z-10 px-3 py-2 sm:px-4">{props.children}</div>
+-    </Cell>
+-  );
+-}
+-
+ function ClientName({ row }: { readonly row: AccessClientRow }) {
+   const Icon = row.kind === "link" ? LinkIcon : CLIENT_ICONS[row.deviceType];
+@@ -421,6 +301,6 @@ function ClientName({ row }: { readonly row: AccessClientRow }) {
+             className={
+               row.detailTone === "warning"
+-                ? "block truncate font-normal text-warning-foreground"
+-                : "block truncate font-normal text-muted-foreground"
++                ? "block truncate text-xs font-normal text-warning-foreground"
++                : "block truncate text-xs font-normal text-muted-foreground"
+             }
+           >
 diff --git a/apps/web/src/components/settings/AccessSettingsSection.tsx b/apps/web/src/components/settings/AccessSettingsSection.tsx
-index 4da8c5a..fc7ee6e 100644
+index 4da8c5a..f10abf0 100644
 --- a/apps/web/src/components/settings/AccessSettingsSection.tsx
 +++ b/apps/web/src/components/settings/AccessSettingsSection.tsx
-@@ -108,2 +108,3 @@ export function AccessSettingsSection() {
+@@ -1,2 +1,3 @@
++import { FoldedSettingsSection } from "./FoldedSettingsSection";
+ import { useAtomValue } from "@effect/atom-react";
+ import {
+@@ -27,5 +28,5 @@ import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
+ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+ import { T, useGT, useMessages } from "gt-react";
+-import { useState } from "react";
++import { type ReactNode, useState } from "react";
+ 
+ import { cloudLinkCommands } from "../../cloud/linkEnvironmentAtoms";
+@@ -107,8 +108,10 @@ export function AccessSettingsSection() {
+   const settings = useAtomValue(settingsAtom);
    const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
 +  const cloudConfigured = hasCloudPublicConfig();
    const [showsPermissions, setShowsPermissions] = useState(false);
-@@ -124,3 +125,3 @@ export function AccessSettingsSection() {
+   useLiveRefresh(refreshLinks, { key: "access-settings", intervalMs: null, refreshOnShow: true });
+   const environments = settings.map(({ environment }) => environment);
+   const summary = permissionsSummary(environments);
++  const previewPresence = accessSettingPresence("preview", settings);
+   const descriptions: Record<AccessSettingId, string> = {
+     approval: gt`Devices that sign in to your T3 Connect account wait until someone already connected approves them.`,
+@@ -120,8 +123,43 @@ export function AccessSettingsSection() {
+   return (
+     <>
+-      {environments.length === 0 ? null : (
++      {environments.length === 0 ? null : !cloudConfigured ? (
++        <FoldedSettingsSection
++          embedded
++          id={ACCESS_SETTINGS_SECTION_ID}
++          title={gt`Sharing`}
++          summary={gt`Preview tunnel and permissions`}
++        >
++          {previewPresence !== "hidden" ? (
++            <AccessSwitch
++              id="preview"
++              title={setting(SEARCH_IDS.preview).title}
++              description={
++                previewPresence === "checking"
++                  ? gt`Checking…`
++                  : gt`Allow other devices to open local servers on all connected machines that permit this change.`
++              }
++              settings={settings}
++              extraControl={
++                <Button size="xs" variant="ghost-muted" onClick={() => setShowsPermissions(true)}>
++                  <T>Permissions</T>
++                </Button>
++              }
++            />
++          ) : (
++            <SettingsRow
++              title={gt`Your permissions`}
++              description={summary === null ? gt`Checking…` : m(summary)}
++              control={
++                <Button size="xs" variant="outline" onClick={() => setShowsPermissions(true)}>
++                  <T>Show</T>
++                </Button>
++              }
++            />
++          )}
++        </FoldedSettingsSection>
++      ) : (
+         <SettingsSection
            id={ACCESS_SETTINGS_SECTION_ID}
 -          title={gt`Settings`}
 +          title={gt`Access`}
            description={gt`A change applies to every environment that is connected and allows it.`}
-@@ -128,2 +129,4 @@ export function AccessSettingsSection() {
-           {ACCESS_SETTINGS.map(({ id }) => {
-+            // T3 Connect, guest, activity, and webhook controls need the cloud service.
-+            if (!cloudConfigured && id !== "preview") return null;
-             const { title } = setting(SEARCH_IDS[id]);
+         >
+@@ -271,4 +309,5 @@ function AccessSwitch(props: {
+   readonly description: string;
+   readonly settings: ReadonlyArray<AccessSettingsEnvironment>;
++  readonly extraControl?: ReactNode;
+ }) {
+   const gt = useGT();
+@@ -334,4 +373,5 @@ function AccessSwitch(props: {
+       control={
+         <div className="flex items-center gap-2">
++          {props.extraControl}
+           <span className="flex size-4 items-center justify-center">
+             {slow ? <Spinner /> : null}
+diff --git a/apps/web/src/components/settings/AddEnvironmentDialog.tsx b/apps/web/src/components/settings/AddEnvironmentDialog.tsx
+index 713f515..fae240c 100644
+--- a/apps/web/src/components/settings/AddEnvironmentDialog.tsx
++++ b/apps/web/src/components/settings/AddEnvironmentDialog.tsx
+@@ -3,5 +3,12 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
+ import { useAtomValue } from "@effect/atom-react";
+-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
++import {
++  type KeyboardEvent,
++  type ReactElement,
++  type ReactNode,
++  useEffect,
++  useRef,
++  useState,
++} from "react";
+ import { T, useGT, useMessages, Var } from "gt-react";
+ import type { DesktopDiscoveredSshHost, DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
+@@ -81,4 +88,6 @@ export function AddEnvironmentDialog({
+   onOpenChange,
+   onErrorChange,
++  trigger,
++  discoveredSection,
+ }: {
+   readonly open: boolean;
+@@ -90,4 +99,6 @@ export function AddEnvironmentDialog({
+   readonly onOpenChange: (open: boolean) => void;
+   readonly onErrorChange: (error: string | null) => void;
++  readonly trigger?: ReactElement;
++  readonly discoveredSection?: ReactNode;
+ }) {
+   const m = useMessages();
+@@ -527,5 +538,11 @@ export function AddEnvironmentDialog({
+       >
+         <PlusIcon className="size-3.5" />
+-        {isAddingSavedBackend ? gt`Adding…` : routeTarget ? gt`Add route` : gt`Add environment`}
++        {isAddingSavedBackend
++          ? gt`Adding…`
++          : routeTarget
++            ? gt`Add route`
++            : trigger
++              ? gt`Add machine`
++              : gt`Add environment`}
+       </Button>
+     </div>
+@@ -658,5 +675,11 @@ export function AddEnvironmentDialog({
+         >
+           <PlusIcon className="size-3.5" />
+-          {isAddingSavedBackend ? gt`Adding…` : routeTarget ? gt`Add route` : gt`Add environment`}
++          {isAddingSavedBackend
++            ? gt`Adding…`
++            : routeTarget
++              ? gt`Add route`
++              : trigger
++                ? gt`Add machine`
++                : gt`Add environment`}
+         </Button>
+       </div>
+@@ -666,23 +689,27 @@ export function AddEnvironmentDialog({
+   return (
+     <Dialog open={open} onOpenChange={handleOpenChange}>
+-      <SharedTooltipTrigger
+-        render={
+-          <DialogTrigger
+-            render={
+-              <Button size="xs" variant="ghost-muted" aria-label={gt`Add environment`}>
+-                <PlusIcon className="size-3" />
+-                <span>
+-                  <T>Add environment</T>
+-                </span>
+-              </Button>
+-            }
+-          />
+-        }
+-        label={
+-          <>
+-            <T>Add environment</T>
+-          </>
+-        }
+-      />
++      {trigger !== undefined ? (
++        <DialogTrigger render={trigger} />
++      ) : (
++        <SharedTooltipTrigger
++          render={
++            <DialogTrigger
++              render={
++                <Button size="xs" variant="ghost-muted" aria-label={gt`Add environment`}>
++                  <PlusIcon className="size-3" />
++                  <span>
++                    <T>Add environment</T>
++                  </span>
++                </Button>
++              }
++            />
++          }
++          label={
++            <>
++              <T>Add environment</T>
++            </>
++          }
++        />
++      )}
+       <DialogPopup className="max-h-[80dvh] sm:max-w-3xl">
+         <DialogHeader>
+@@ -692,5 +719,7 @@ export function AddEnvironmentDialog({
+               : prefill
+                 ? gt`Connect to ${{ environment: prefill.label }}`
+-                : gt`Add Environment`}
++                : trigger
++                  ? gt`Add machine`
++                  : gt`Add Environment`}
+           </DialogTitle>
+           <DialogDescription>
+@@ -698,10 +727,13 @@ export function AddEnvironmentDialog({
+               ? gt`Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.`
+               : prefill
+-                ? gt`Create a pairing code on ${{ environment: prefill.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+-                : gt`Pair another environment to this client.`}
++                ? gt`Create a pairing code on ${{ environment: prefill.label }}, in its Settings → Machines or with \`t3 auth pairing create\`, and enter it here.`
++                : desktopBridge
++                  ? gt`Choose a discovered machine or connect manually with SSH or a pairing code.`
++                  : gt`Enter the server address and pairing code.`}
+           </DialogDescription>
+         </DialogHeader>
+         <DialogPanel>
+           <div className="space-y-4">
++            {!routeTarget && !prefill ? discoveredSection : null}
+             <div className="grid gap-3 sm:grid-cols-2">
+               {renderConnectionModeCard({
 diff --git a/apps/web/src/components/settings/CliCommandSettingsRow.tsx b/apps/web/src/components/settings/CliCommandSettingsRow.tsx
 index c020c18..cd6f048 100644
 --- a/apps/web/src/components/settings/CliCommandSettingsRow.tsx
@@ -1330,21 +1948,125 @@ index c020c18..cd6f048 100644
 +      title={gt`Upstream CLI`}
        description={description}
 diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
-index 893db32..8a22001 100644
+index 893db32..b1f7e91 100644
 --- a/apps/web/src/components/settings/ConnectionsSettings.tsx
 +++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
-@@ -100,2 +100,5 @@ import {
+@@ -1,6 +1,5 @@
++import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
+ import {
+-  delegatableScopes,
+   endpointDefaultPreferenceKey,
+-  environmentAccessLists,
+   isTailscaleHttpsEndpoint,
+   selectPairingEndpoint,
+@@ -10,22 +9,13 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
+ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+ import { SessionPermissions } from "./SessionPermissions";
+-import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
++import { useLocation } from "@tanstack/react-router";
+ import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
+ import { useAtom, useAtomValue } from "@effect/atom-react";
+-import { Fragment, type ReactNode, useState } from "react";
+-import { msg, T, useGT, useMessages, Var } from "gt-react";
+-import {
+-  AuthAccessReadScope,
+-  AuthAccessWriteScope,
+-  AuthEnvironmentMaintainScope,
+-  AuthRelayReadScope,
+-  AuthRelayWriteScope,
+-  type AuthPairingCredentialResult,
+-} from "@t3tools/contracts/auth";
++import { useState } from "react";
++import { T, useGT, useMessages, Var } from "gt-react";
++import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
+ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+ import type { DesktopServerExposureState, DesktopWslState } from "@t3tools/contracts/ipc";
+-import { allowsPreviewTunnel, isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+ import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
+-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+ import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+ import {
+@@ -36,5 +26,4 @@ import {
+ import * as Cause from "effect/Cause";
+ 
+-import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
+ import { isLocalEnvironmentDisabled } from "../../localEnvironment";
+ import {
+@@ -46,18 +35,13 @@ import {
+   resolveTailscaleServeBaseUrl,
+ } from "./ConnectionsSettings.logic";
+-import { useAccessEnvironment } from "./useAccessEnvironment";
+-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
++import { SettingsPageContainer, SettingsRow } from "./settingsLayout";
+ import { ManagedByOrganization } from "../ManagedPolicy";
+ import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
+ import { useSearchableSetting } from "./settingsSearch";
+-import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
+ import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
+ import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
+ import { EnvironmentsMap } from "./EnvironmentsMap";
+-import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
+ import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
+-import { Toggle, ToggleGroup } from "../ui/toggle-group";
+ import { useMediaQuery } from "~/hooks/useMediaQuery";
+-import { usePeerLinkHosts } from "~/state/peerLinks";
+ import { LoadBalancingSettings } from "./LoadBalancingSettings";
+ import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
+@@ -90,5 +74,4 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+ import { Button } from "../ui/button";
+-import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+ import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
+ import { useUiStateStore } from "~/uiStateStore";
+@@ -99,6 +82,8 @@ import {
+ } from "~/versionSkew";
  import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 +import { isElectron } from "../../env";
 +import { isMacPlatform } from "../../lib/utils";
 +import { hasDesktopNotifications, hasNotificationSound } from "~/threadNotifications";
  import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
-@@ -157,2 +160,4 @@ import { MachineConnections } from "./MachineConnections";
+-import { authEnvironment } from "~/state/auth";
+ import { environmentCatalog } from "~/connection/catalog";
+ import {
+@@ -126,5 +111,4 @@ import {
+ import { requestConfirmDialog } from "~/confirmDialog";
+ import { useSetEnvironmentPinned } from "~/hooks/useEnvironmentPin";
+-import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import { environmentIdsKey } from "~/state/environmentAtomList";
+@@ -136,24 +120,16 @@ import {
+   type ServerUpdateTarget,
+ } from "../ServerUpdateAction";
++import { AdvertisedEndpointListRow, NetworkAccessDescription } from "./AuthorizedClientsSettings";
++import { AccessSettingsSection } from "./AccessSettingsSection";
++import { ALL_CLIENTS_SECTION_ID } from "./AccessClientsSettings";
+ import {
+-  AdvertisedEndpointListRow,
+-  CreatePairingLink,
+-  NetworkAccessDescription,
+-} from "./AuthorizedClientsSettings";
+-import { useSettingsScope } from "./SettingsScopeContext";
+-import { ACCESS_SETTINGS_SECTION_ID, AccessSettingsSection } from "./AccessSettingsSection";
+-import {
+-  AccessClientsSettings,
+-  ALL_CLIENTS_SECTION_ID,
+-  type PairingLinkSharing,
+-} from "./AccessClientsSettings";
+-import {
+-  CloudLinkRow,
+   CloudRemoteEnvironmentRows,
+   LocalEnvironmentMcpUrlRow,
+   SavedBackendListRow,
+ } from "./SavedEnvironmentRows";
+-import { MachineConnections } from "./MachineConnections";
++import { MachinesUnifiedView } from "./MachineConnections";
  import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 +import { useNotificationMode } from "./useNotificationMode";
 +import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
  
-@@ -176,8 +181,42 @@ function LocalVersionStatusLabel() {
+ const DEFAULT_TAILSCALE_SERVE_PORT = 443;
+@@ -175,138 +151,49 @@ function LocalVersionStatusLabel() {
+ }
  
 -/** Environments lists the machines this app connects to; access covers who may reach one of them. */
 -export function ConnectionsSettings({ view }: { readonly view: "environments" | "access" }) {
@@ -1352,13 +2074,95 @@ index 893db32..8a22001 100644
 -    <AccessSettings />
 -  ) : (
 -    <ConnectionsSettingsContent view="environments" accessEnvironmentId={null} />
+-  );
+-}
+-
+-/** Opens an environment's page with the dialog for a new pairing link. */
+-const CREATE_LINK_TARGET = "create-pairing-link";
+-/** Where the clients table was before it moved to the top. */
+-const AUTHORIZED_CLIENTS_TARGET = "authorized-clients";
+-const CLIENTS_FALLBACKS = {
+-  [AUTHORIZED_CLIENTS_TARGET]: ALL_CLIENTS_SECTION_ID,
+-  [CREATE_LINK_TARGET]: ALL_CLIENTS_SECTION_ID,
+-};
+-/** One environment's settings are in its own section. */
+-const ENVIRONMENT_FALLBACKS = {
+-  ...CLIENTS_FALLBACKS,
+-  [ACCESS_SETTINGS_SECTION_ID]: "connections-environment",
+-};
+-
+-function AccessSettings() {
+-  const { search } = useSettingsScope();
 +function KeepRunningInTrayRow() {
 +  const searchableSetting = useSearchableSetting();
 +  const { mode, setMode, requesting, permissionMessage } = useNotificationMode();
-+  const gt = useGT();
+   const gt = useGT();
+-  const m = useMessages();
+-  const navigate = useNavigate();
+-  const machine = search.machine === undefined ? null : EnvironmentId.make(search.machine);
+-  const { candidates, environment } = useAccessEnvironment(machine);
+-  const target = useLocation({ select: (location) => location.hash.replace(/^#/, "") });
+-  const several = candidates.length > 1;
+-  if (machine !== null && environment?.environmentId !== machine) {
+-    return (
+-      <SettingsPageContainer>
+-        <div className="flex flex-wrap items-center gap-3 px-3 text-sm text-muted-foreground sm:px-4">
+-          <p>{m(msg("This environment is no longer available."))}</p>
+-          <Button
+-            size="xs"
+-            variant="outline"
+-            onClick={() =>
+-              void navigate({
+-                to: "/settings/access",
+-                search: (previous) => ({ ...previous, machine: undefined }),
+-                hash: "",
+-              })
+-            }
+-          >
+-            {gt`All environments`}
+-          </Button>
+-        </div>
+-      </SettingsPageContainer>
+-    );
+-  }
+-  // Search and links name a section. All but the clients belong to one environment.
+-  const everyClient = target === ALL_CLIENTS_SECTION_ID;
+-  const needsEnvironment =
+-    target !== "" &&
+-    !everyClient &&
+-    target !== AUTHORIZED_CLIENTS_TARGET &&
+-    target !== ACCESS_SETTINGS_SECTION_ID;
+-  if (several && environment !== null && (machine === null ? needsEnvironment : everyClient)) {
+-    return (
+-      <Navigate
+-        to="/settings/access"
+-        search={(previous) => ({
+-          ...previous,
+-          machine: everyClient ? undefined : environment.environmentId,
+-        })}
+-        hash={target}
+-        replace
+-      />
+-    );
+-  }
+-  const openEnvironment = (environmentId: EnvironmentId, hash: string) =>
+-    void navigate({
+-      to: "/settings/access",
+-      search: (previous) => ({ ...previous, machine: environmentId }),
+-      hash,
+-      resetScroll: false,
+-    });
+-  const accessEnvironmentId = environment?.environmentId ?? null;
+-  const links = {
+-    onOpenRequest: (id: EnvironmentId) => openEnvironment(id, "connect-devices"),
+-    onCreateLink: (id: EnvironmentId) => openEnvironment(id, CREATE_LINK_TARGET),
+-  };
 +  const settings = useScopedSettings();
 +  const updateSettings = useUpdateScopedSettings();
-+  return (
+   return (
+-    <SettingsPageContainer
+-      searchTargetFallbacks={
+-        several && machine === null ? CLIENTS_FALLBACKS : ENVIRONMENT_FALLBACKS
 +    <SettingsRow
 +      {...searchableSetting("keep-running-in-tray")}
 +      devicePreference
@@ -1366,10 +2170,14 @@ index 893db32..8a22001 100644
 +        navigator.platform.toLowerCase().includes("linux")
 +          ? gt`Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon. If your desktop has no system tray, closing the window quits T3 Code.`
 +          : gt`Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon.`
-+      }
+       }
+-    >
+-      {several && machine === null ? (
 +      status={permissionMessage}
 +      control={
-+        <>
+         <>
+-          <AccessClientsSettings environmentId={null} {...links} />
+-          <AccessSettingsSection />
 +          {settings.keepRunningInTray && !hasDesktopNotifications(mode) ? (
 +            <Button
 +              size="xs"
@@ -1389,126 +2197,7 @@ index 893db32..8a22001 100644
 +            onCheckedChange={(checked) => updateSettings({ keepRunningInTray: Boolean(checked) })}
 +            aria-label={gt`Keep running in tray`}
 +          />
-+        </>
-+      }
-+    />
-   );
-@@ -185,2 +224,7 @@ export function ConnectionsSettings({ view }: { readonly view: "environments" |
- 
-+/** One Machines page holds environments, this machine's access, and its clients. */
-+export function ConnectionsSettings(_props: { readonly view: "environments" | "access" }) {
-+  return <ConnectionsSettingsContent view="environments" accessEnvironmentId={null} />;
-+}
-+
- /** Opens an environment's page with the dialog for a new pairing link. */
-@@ -199,3 +243,15 @@ const ENVIRONMENT_FALLBACKS = {
- 
--function AccessSettings() {
-+/** Settings on the consolidated Machines page that stay put rather than scope access. */
-+const MACHINE_PAGE_SECTION_TARGETS: ReadonlySet<string> = new Set([
-+  "remote-environments",
-+  "linked-environments",
-+  "local-environment",
-+  "keep-running-in-tray",
-+  "load-balancing",
-+  "pull-request-routing",
-+  "this-app",
-+  "background",
-+]);
-+
-+function AccessSettingsContent() {
-   const { search } = useSettingsScope();
-@@ -204,2 +260,4 @@ function AccessSettings() {
-   const navigate = useNavigate();
-+  const pathname = useLocation({ select: (location) => location.pathname });
-+  const routePath = pathname === "/settings/access" ? "/settings/access" : "/settings/connections";
-   const machine = search.machine === undefined ? null : EnvironmentId.make(search.machine);
-@@ -210,20 +268,18 @@ function AccessSettings() {
-     return (
--      <SettingsPageContainer>
--        <div className="flex flex-wrap items-center gap-3 px-3 text-sm text-muted-foreground sm:px-4">
--          <p>{m(msg("This environment is no longer available."))}</p>
--          <Button
--            size="xs"
--            variant="outline"
--            onClick={() =>
--              void navigate({
--                to: "/settings/access",
--                search: (previous) => ({ ...previous, machine: undefined }),
--                hash: "",
--              })
--            }
--          >
--            {gt`All environments`}
--          </Button>
--        </div>
--      </SettingsPageContainer>
-+      <div className="flex flex-wrap items-center gap-3 px-3 text-sm text-muted-foreground sm:px-4">
-+        <p>{m(msg("This environment is no longer available."))}</p>
-+        <Button
-+          size="xs"
-+          variant="outline"
-+          onClick={() =>
-+            void navigate({
-+              to: routePath,
-+              search: (previous) => ({ ...previous, machine: undefined }),
-+              hash: "",
-+            })
-+          }
-+        >
-+          {gt`All environments`}
-+        </Button>
-+      </div>
-     );
-@@ -234,2 +290,3 @@ function AccessSettings() {
-     target !== "" &&
-+    !MACHINE_PAGE_SECTION_TARGETS.has(target) &&
-     !everyClient &&
-@@ -240,3 +297,3 @@ function AccessSettings() {
-       <Navigate
--        to="/settings/access"
-+        to={routePath}
-         search={(previous) => ({
-@@ -252,3 +309,3 @@ function AccessSettings() {
-     void navigate({
--      to: "/settings/access",
-+      to: routePath,
-       search: (previous) => ({ ...previous, machine: environmentId }),
-@@ -262,33 +319,28 @@ function AccessSettings() {
-   };
-+  if (several && machine === null) {
-+    return (
-+      <>
-+        <AccessClientsSettings environmentId={null} {...links} />
-+        <AccessSettingsSection />
-+      </>
-+    );
-+  }
-+  // Keyed so pairing credentials and pending work never carry over to another environment.
-   return (
--    <SettingsPageContainer
--      searchTargetFallbacks={
--        several && machine === null ? CLIENTS_FALLBACKS : ENVIRONMENT_FALLBACKS
-+    <ConnectionsSettingsContent
-+      key={accessEnvironmentId ?? "none"}
-+      view="access"
-+      accessEnvironmentId={accessEnvironmentId}
-+      renderClients={({ createLink, sharing }) =>
-+        accessEnvironmentId === null ? null : (
-+          <AccessClientsSettings
-+            environmentId={accessEnvironmentId}
-+            createLink={createLink}
-+            sharing={sharing}
-+            {...links}
-+          />
-+        )
-       }
--    >
--      {several && machine === null ? (
--        <>
--          <AccessClientsSettings environmentId={null} {...links} />
--          <AccessSettingsSection />
--        </>
+         </>
 -      ) : (
 -        // Keyed so pairing credentials and pending work never carry over to another environment.
 -        <ConnectionsSettingsContent
@@ -1529,47 +2218,1185 @@ index 893db32..8a22001 100644
 -        />
 -      )}
 -    </SettingsPageContainer>
-+      createsLink={target === CREATE_LINK_TARGET}
++      }
 +    />
    );
-@@ -317,2 +369,10 @@ function ConnectionsSettingsContent({
-   const peerLinkHosts = usePeerLinkHosts();
-+  const { search: settingsSearch } = useSettingsScope();
-+  const accessMachine =
-+    settingsSearch.machine === undefined ? null : EnvironmentId.make(settingsSearch.machine);
-+  const { candidates: accessCandidates } = useAccessEnvironment(accessMachine);
-+  const accessSearchFallbacks =
-+    accessCandidates.length > 1 && accessMachine === null
-+      ? CLIENTS_FALLBACKS
-+      : ENVIRONMENT_FALLBACKS;
+ }
+ 
+-function ConnectionsSettingsContent({
+-  view,
+-  accessEnvironmentId,
+-  createsLink = false,
+-  renderClients,
+-}: {
+-  readonly view: "environments" | "access";
+-  readonly accessEnvironmentId: EnvironmentId | null;
+-  readonly createsLink?: boolean;
+-  readonly renderClients?: (props: {
+-    readonly createLink: ReactNode;
+-    readonly sharing: PairingLinkSharing;
+-  }) => ReactNode;
+-}) {
++/** One unified Machines page holds this device, connected machines, agent links, and paired clients. */
++export function ConnectionsSettings(_props: { readonly view: "environments" | "access" }) {
+   const searchableSetting = useSearchableSetting();
+   const gt = useGT();
+@@ -315,5 +202,4 @@ function ConnectionsSettingsContent({
+   const { environments } = useEnvironments();
+   const primaryEnvironment = usePrimaryEnvironment();
+-  const peerLinkHosts = usePeerLinkHosts();
    const removeEnvironment = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
-@@ -1344,3 +1404,3 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
-                     ? gt`Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.`
+   const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
+@@ -322,12 +208,10 @@ function ConnectionsSettingsContent({
+   const handleSetEnvironmentPinned = useSetEnvironmentPinned();
+   const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
+-  const accessEnvironment = useEnvironment(accessEnvironmentId);
+   // Pinned when the dialog opens, so a change of selection never renames another server.
+   const [renameEnvironmentId, setRenameEnvironmentId] = useState<EnvironmentId | null>(null);
+   const renameEnvironment = useEnvironment(renameEnvironmentId);
+   // Desktop network, Tailscale, and WSL controls change the backend this app spawned.
+-  const isPrimaryAccess =
+-    accessEnvironmentId !== null && accessEnvironmentId === primaryEnvironmentId;
+-  const accessSessionState = useEnvironmentSessionState(accessEnvironmentId);
++  const isPrimaryAccess = primaryEnvironmentId !== null;
++  const accessSessionState = useEnvironmentSessionState(primaryEnvironmentId);
+   const currentAuthPolicy = desktopBridge ? null : (accessSessionState.data?.auth.policy ?? null);
+   const savedEnvironments = environments.filter(
+@@ -337,5 +221,4 @@ function ConnectionsSettingsContent({
+     (environment) => !isDesktopLocalConnectionTarget(environment.entry.target),
+   );
+-  const hasPinnedListedEnvironments = listedEnvironments.some((environment) => environment.pinned);
+   const savedUpdateStates = useAtomValue(
+     environmentUpdateStatesAtom(
+@@ -385,12 +268,4 @@ function ConnectionsSettingsContent({
+     string | null
+   >(null);
+-  const [createdPairingCredentials, setCreatedPairingCredentials] = useState<
+-    ReadonlyMap<string, string>
+-  >(() => new Map());
+-  const [newestPairingLinkId, setNewestPairingLinkId] = useState<string | null>(null);
+-  const handlePairingLinkCreated = (created: AuthPairingCredentialResult, watched: boolean) => {
+-    setCreatedPairingCredentials((current) => new Map(current).set(created.id, created.credential));
+-    if (watched) setNewestPairingLinkId(created.id);
+-  };
+   const [addBackendDialogOpen, setAddBackendDialogOpen] = useState(false);
+   const [routeTarget, setRouteTarget] = useState<EnvironmentPresentation | null>(null);
+@@ -421,5 +296,11 @@ function ConnectionsSettingsContent({
+   const roomForMap = useMediaQuery("md");
+   const [pickedEnvironmentsView, setPickedEnvironmentsView] = useState<"map" | "list" | null>(null);
+-  const environmentsView = roomForMap ? (pickedEnvironmentsView ?? "map") : "list";
++  const environmentsView = roomForMap ? (pickedEnvironmentsView ?? "list") : "list";
++  const hashTarget = useLocation({ select: (location) => location.hash.replace(/^#/, "") });
++  const [lastHash, setLastHash] = useState("");
++  if (lastHash !== hashTarget) {
++    setLastHash(hashTarget);
++    if (hashTarget) setPickedEnvironmentsView("list");
++  }
+   const [removingSavedEnvironmentId, setRemovingSavedEnvironmentId] =
+     useState<EnvironmentId | null>(null);
+@@ -464,26 +345,12 @@ function ConnectionsSettingsContent({
+     (state) => state.setDefaultAdvertisedEndpointKey,
+   );
+-  const canReadAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessReadScope);
+-  const canWriteAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope);
+-  const canReadRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayReadScope);
+-  const canMaintain = useEnvironmentScope(accessEnvironmentId, AuthEnvironmentMaintainScope);
+-  const canManageRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayWriteScope);
++  const canMaintain = useEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope);
+   const canManageLocalBackend = isPrimaryAccess && !isLocalEnvironmentDisabled() && canMaintain;
+-  const showsAccess = view === "access";
+-  const authAccessChanges = useEnvironmentQuery(
+-    showsAccess && canReadAccess && accessEnvironmentId !== null
+-      ? authEnvironment.accessChanges({
+-          environmentId: accessEnvironmentId,
+-          input: null,
+-        })
+-      : null,
+-    m,
+-  );
+   const desktopNetworkAccess = useEnvironmentQuery(
+-    showsAccess && canManageLocalBackend && desktopBridge ? desktopNetworkAccessStateAtom : null,
++    canManageLocalBackend && desktopBridge ? desktopNetworkAccessStateAtom : null,
+     m,
+   );
+   const desktopWsl = useEnvironmentQuery(
+-    showsAccess && canManageLocalBackend && desktopBridge ? desktopWslAccessStateAtom : null,
++    canManageLocalBackend && desktopBridge ? desktopWslAccessStateAtom : null,
+     m,
+   );
+@@ -496,14 +363,9 @@ function ConnectionsSettingsContent({
+   const desktopServerExposureError =
+     desktopServerExposureMutationError ?? desktopNetworkAccess.error;
+-  const accessLists =
+-    authAccessChanges.data?.type === "snapshot"
+-      ? environmentAccessLists(authAccessChanges.data.payload)
+-      : null;
+-  const connectDeviceRequests = accessLists?.connectDeviceRequests ?? [];
+   const isLocalBackendNetworkAccessible = desktopBridge
+     ? desktopServerExposureState?.mode === "network-accessible"
+     : isServerNetworkAccessible({
+         authPolicy: currentAuthPolicy,
+-        directEndpoints: accessEnvironment?.serverConfig?.directEndpoints,
++        directEndpoints: primaryEnvironment?.serverConfig?.directEndpoints,
+       });
+   const trimmedTailscaleServePortInput = tailscaleServePortInput.trim();
+@@ -703,5 +565,4 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+   };
+ 
+-  const updateAccessSettings = useUpdateEnvironmentSettings(accessEnvironmentId);
+   const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
+   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
+@@ -1102,5 +963,4 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+   );
+ 
+-  const accessServerConfig = accessEnvironment?.serverConfig ?? null;
+   const renameDialog = renameEnvironment ? (
+     <RenameEnvironmentDialog
+@@ -1119,557 +979,453 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+     />
+   ) : null;
+-  const accessPolicy = accessServerConfig?.managedPolicy;
+-  const previewTunnelDenial =
+-    managedCapabilityDenial(accessPolicy, "previewTunnel", m) ??
+-    (accessPolicy !== undefined && isManagedSettingPath(accessPolicy, "enablePreviewTunnel")
+-      ? gt`Managed by ${{ organization: accessPolicy.organization }}.`
+-      : undefined);
+-  const primarySettings = (
++  const localServerContent = (
+     <>
+-      {renameDialog}
+-      {accessEnvironmentId !== null ? (
++      {desktopBridge ? <LocalEnvironmentSetting /> : null}
++      {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
++      {primaryServerConfig?.managedPolicy ? (
++        <div className="px-3 py-2 sm:px-4">
++          <ManagedByOrganization policy={primaryServerConfig.managedPolicy} />
++        </div>
++      ) : null}
++      {canManageLocalBackend && desktopBridge ? (
+         <>
+-          {renderClients?.({
+-            createLink: canWriteAccess ? (
+-              <CreatePairingLink
+-                environmentId={accessEnvironmentId}
+-                initiallyOpen={createsLink}
+-                delegatableScopes={delegatableScopes(accessSessionState.data)}
+-                onPairingLinkCreated={handlePairingLinkCreated}
+-              />
+-            ) : null,
+-            sharing: {
+-              newestLinkId: newestPairingLinkId,
+-              credentials: createdPairingCredentials,
+-              servedByEnvironment: isPrimaryAccess,
+-              endpointUrl: desktopServerExposureState?.endpointUrl,
+-              endpoints: visibleDesktopAdvertisedEndpoints,
+-              defaultEndpointKey: defaultDesktopAdvertisedEndpointKey,
+-            },
+-          })}
+-          {canReadAccess && connectDeviceRequests.length > 0 ? (
+-            <ConnectDeviceApprovalSettings
+-              environmentId={accessEnvironmentId}
+-              requests={connectDeviceRequests}
+-              canWrite={canWriteAccess}
+-            />
+-          ) : null}
+-          <SettingsSection
+-            {...searchableSetting("connections-environment")}
+-            title={
+-              accessEnvironment?.label ??
+-              (desktopBridge ? gt`This machine` : gt`Primary environment`)
+-            }
+-            icon={
+-              <EnvironmentMachineIcon
+-                aria-hidden
+-                kind={
+-                  accessServerConfig ? resolveEnvironmentMachineKind(accessServerConfig) : "desktop"
+-                }
+-                className="size-4"
+-              />
+-            }
+-            headerAction={
+-              accessEnvironmentId !== null ? (
+-                <Menu>
+-                  <MenuTrigger
+-                    render={
+-                      <Button
+-                        type="button"
+-                        variant="ghost-muted"
+-                        size="icon-xs"
+-                        aria-label={gt`More actions for this machine`}
+-                      />
+-                    }
+-                  >
+-                    <EllipsisIcon className="size-3.5" />
+-                  </MenuTrigger>
+-                  <MenuPopup align="end">
+-                    {accessEnvironment ? (
+-                      <MenuItem
+-                        onClick={() =>
+-                          handleSetEnvironmentPinned(
+-                            accessEnvironment.environmentId,
+-                            !accessEnvironment.pinned,
+-                          )
+-                        }
+-                      >
+-                        {accessEnvironment.pinned ? <PinOffIcon /> : <PinIcon />}
+-                        {accessEnvironment.pinned
+-                          ? gt({ context: "verb, unpin an environment" })`Unpin`
+-                          : gt({ context: "verb, pin an environment" })`Pin`}
+-                      </MenuItem>
+-                    ) : null}
+-                    <EnvironmentIconMenu
+-                      environmentId={accessEnvironmentId}
+-                      serverConfig={accessServerConfig}
+-                    />
+-                    <MenuItem onClick={() => setRenameEnvironmentId(accessEnvironmentId)}>
+-                      <PencilIcon />
+-                      <T>Rename…</T>
+-                    </MenuItem>
+-                  </MenuPopup>
+-                </Menu>
+-              ) : null
+-            }
+-          >
+-            {accessServerConfig?.managedPolicy ? (
+-              <div className="px-3 py-2 sm:px-4">
+-                <ManagedByOrganization policy={accessServerConfig.managedPolicy} />
+-              </div>
+-            ) : null}
+-            {canManageLocalBackend ? (
+-              <SettingsRow
+-                title={gt`Version`}
+-                description={
+-                  primaryServerUpdateState.status !== "idle" ? (
+-                    <ServerUpdateProgress state={primaryServerUpdateState} />
+-                  ) : (
+-                    [
+-                      primaryServerConfig?.environment.serverVersion ?? null,
+-                      primaryEnvironment?.displayUrl ?? null,
+-                    ]
+-                      .filter((value): value is string => value !== null)
+-                      .join(" · ") || gt`Loading…`
+-                  )
+-                }
+-                control={
+-                  primaryVersionMismatch &&
+-                  primaryEnvironmentId !== null &&
+-                  primaryServerUpdateState.status !== "running" ? (
+-                    <ServerUpdateAction
+-                      size="sm"
+-                      environmentId={primaryEnvironmentId}
+-                      serverLabel={
+-                        primaryEnvironment
+-                          ? gt`${{ environment: primaryEnvironment.label }} server`
+-                          : gt`server`
+-                      }
+-                      selfUpdate={resolveServerSelfUpdateCapability(primaryServerConfig)}
+-                      installation={
+-                        primaryServerConfig?.environment.capabilities.serverInstallation
+-                      }
+-                      desktopAppUpdate={supportsDesktopAppUpdate(primaryServerConfig)}
+-                      targetVersion={primaryVersionMismatch.clientVersion}
+-                      label={
+-                        primaryServerUpdateState.status === "failed"
+-                          ? gt`Retry update`
+-                          : gt`Update to ${{ version: primaryVersionMismatch.clientVersion }}`
+-                      }
+-                    />
+-                  ) : primaryServerUpdateState.status === "idle" && primaryServerConfig ? (
+-                    <LocalVersionStatusLabel />
+-                  ) : undefined
+-                }
+-              />
+-            ) : null}
+-            {canManageLocalBackend && desktopBridge ? (
+-              <>
+-                {renderNetworkAccessRow()}
+-                {renderEndpointRows()}
+-                {renderTailscaleRow()}
+-                {renderWslRow()}
+-              </>
+-            ) : canManageLocalBackend ? (
+-              renderDisabledNetworkAccessRow()
+-            ) : null}
+-            {canReadRelay || canManageRelay ? (
+-              <CloudLinkRow
+-                environmentId={accessEnvironmentId}
+-                canReadRelay={canReadRelay}
+-                canManageRelay={canManageRelay}
+-                connectDeviceApproval={
+-                  accessServerConfig?.settings.requireConnectDeviceApproval === undefined
+-                    ? null
+-                    : {
+-                        required: accessServerConfig.settings.requireConnectDeviceApproval,
+-                        canManage: canWriteAccess,
+-                      }
++          {renderNetworkAccessRow()}
++          {renderEndpointRows()}
++          {renderTailscaleRow()}
++          {renderWslRow()}
++        </>
++      ) : canManageLocalBackend ? (
++        renderDisabledNetworkAccessRow()
++      ) : null}
++      {isPrimaryAccess && primaryEnvironment ? (
++        <LocalEnvironmentMcpUrlRow entry={primaryEnvironment.entry} />
++      ) : null}
++      {canManageLocalBackend ? (
++        <SettingsRow
++          title={gt`Version`}
++          description={
++            primaryServerUpdateState.status !== "idle" ? (
++              <ServerUpdateProgress state={primaryServerUpdateState} />
++            ) : (
++              [
++                primaryServerConfig?.environment.serverVersion ?? null,
++                primaryEnvironment?.displayUrl ?? null,
++              ]
++                .filter((value): value is string => value !== null)
++                .join(" · ") || gt`Loading…`
++            )
++          }
++          control={
++            primaryVersionMismatch &&
++            primaryEnvironmentId !== null &&
++            primaryServerUpdateState.status !== "running" ? (
++              <ServerUpdateAction
++                size="sm"
++                environmentId={primaryEnvironmentId}
++                serverLabel={
++                  primaryEnvironment
++                    ? gt`${{ environment: primaryEnvironment.label }} server`
++                    : gt`server`
+                 }
+-              />
+-            ) : null}
+-            {isPrimaryAccess && accessEnvironment ? (
+-              <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
+-            ) : null}
+-            {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
+-              <SettingsRow
+-                title={searchableSetting("preview-tunnel").title}
+-                description={gt`Lets other devices open this machine's local servers: browser tabs loaded on the device, Open on this device, and port forwarding. Off: browser tabs stream from this machine.`}
+-                managed={previewTunnelDenial}
+-                control={
+-                  <Switch
+-                    checked={allowsPreviewTunnel(accessServerConfig)}
+-                    disabled={!canWriteAccess}
+-                    aria-label={gt`Allow the preview tunnel`}
+-                    onCheckedChange={(enabled) =>
+-                      void updateAccessSettings({ enablePreviewTunnel: enabled })
+-                    }
+-                  />
++                selfUpdate={resolveServerSelfUpdateCapability(primaryServerConfig)}
++                installation={primaryServerConfig?.environment.capabilities.serverInstallation}
++                desktopAppUpdate={supportsDesktopAppUpdate(primaryServerConfig)}
++                targetVersion={primaryVersionMismatch.clientVersion}
++                label={
++                  primaryServerUpdateState.status === "failed"
++                    ? gt`Retry update`
++                    : gt`Update to ${{ version: primaryVersionMismatch.clientVersion }}`
+                 }
+               />
+-            ) : null}
+-            {accessEnvironment ? (
+-              <details className="group px-3 sm:px-4">
+-                <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+-                  <T>Permissions</T>
+-                  <ChevronRightIcon
+-                    aria-hidden
+-                    className="size-3 text-muted-foreground group-open:rotate-90"
+-                  />
+-                </summary>
+-                <SessionPermissions
+-                  environmentId={accessEnvironment.environmentId}
+-                  connected={accessEnvironment.connection.phase === "connected"}
+-                />
+-              </details>
+-            ) : null}
+-          </SettingsSection>
++            ) : primaryServerUpdateState.status === "idle" && primaryServerConfig ? (
++              <LocalVersionStatusLabel />
++            ) : undefined
++          }
++        />
++      ) : null}
++      {primaryEnvironment ? (
++        <details className="group px-3 sm:px-4">
++          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
++            <T>Permissions</T>
++            <ChevronRightIcon
++              aria-hidden
++              className="size-3 text-muted-foreground group-open:rotate-90"
++            />
++          </summary>
++          <SessionPermissions
++            environmentId={primaryEnvironment.environmentId}
++            connected={primaryEnvironment.connection.phase === "connected"}
++          />
++        </details>
++      ) : null}
++    </>
++  );
+ 
+-          <AlertDialog
+-            open={pendingDesktopServerExposureMode !== null && canManageLocalBackend}
+-            onOpenChange={(open) => {
+-              if (!open && !isUpdatingDesktopServerExposure)
+-                setPendingDesktopServerExposureMode(null);
+-            }}
+-          >
+-            <AlertDialogPopup>
+-              <AlertDialogHeader>
+-                <AlertDialogTitle>
+-                  {pendingDesktopServerExposureMode === "network-accessible"
+-                    ? gt`Enable network access?`
+-                    : gt`Disable network access?`}
+-                </AlertDialogTitle>
+-                <AlertDialogDescription>
+-                  {pendingDesktopServerExposureMode === "network-accessible"
+-                    ? gt`Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.`
 -                    : gt`Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. T3 Code will restart.`}
-+                    : gt`Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. T3 Code will restart.`}
-                 </AlertDialogDescription>
-@@ -1622,3 +1682,3 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+-                </AlertDialogDescription>
+-              </AlertDialogHeader>
+-              <AlertDialogFooter>
+-                <AlertDialogClose
+-                  disabled={isUpdatingDesktopServerExposure}
+-                  render={<Button variant="outline" disabled={isUpdatingDesktopServerExposure} />}
+-                >
+-                  <span className="[text-box:trim-both_cap_alphabetic]">
+-                    <T>Cancel</T>
+-                  </span>
+-                </AlertDialogClose>
+-                <Button
+-                  variant="default"
+-                  onClick={handleConfirmDesktopServerExposureChange}
+-                  disabled={
+-                    !canManageLocalBackend ||
+-                    pendingDesktopServerExposureMode === null ||
+-                    isUpdatingDesktopServerExposure
+-                  }
+-                >
+-                  {isUpdatingDesktopServerExposure && <Spinner size="sm" />}
+-                  <span className="[text-box:trim-both_cap_alphabetic]">
+-                    {isUpdatingDesktopServerExposure
+-                      ? gt`Restarting…`
+-                      : pendingDesktopServerExposureMode === "network-accessible"
+-                        ? gt`Restart and enable`
+-                        : gt`Restart and disable`}
+-                  </span>
+-                </Button>
+-              </AlertDialogFooter>
+-            </AlertDialogPopup>
+-          </AlertDialog>
+-          <AlertDialog
+-            open={isWslConfirmDialogOpen && canManageLocalBackend}
+-            onOpenChange={(open) => {
+-              if (isUpdatingWslBackend) return;
+-              if (!open) setPendingWslChange(null);
+-            }}
+-          >
+-            <AlertDialogPopup>
+-              <AlertDialogHeader>
+-                <AlertDialogTitle>
+-                  {pendingWslChange?.kind === "disable"
+-                    ? pendingWslChange.wasWslOnly
+-                      ? gt`Turn off WSL and switch back to Windows?`
+-                      : gt`Disable WSL backend?`
+-                    : pendingWslChange?.kind === "distro"
+-                      ? gt`Switch WSL distro?`
+-                      : pendingWslChange?.kind === "enable"
+-                        ? gt`Start the WSL backend`
+-                        : pendingWslChange?.nextValue
+-                          ? gt`Run only the WSL backend?`
+-                          : gt`Re-enable the Windows backend?`}
+-                </AlertDialogTitle>
+-                <AlertDialogDescription>
+-                  {pendingWslChange?.kind === "disable"
+-                    ? pendingWslChange.wasWslOnly
+-                      ? gt`T3 Code will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.`
+-                      : gt`The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in T3 Code until you re-enable WSL.`
+-                    : pendingWslChange?.kind === "distro"
+-                      ? gt`T3 Code will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.`
+-                      : pendingWslChange?.kind === "enable"
+-                        ? gt`Run the WSL backend alongside the Windows one, or stop the Windows backend and use only WSL? You can change this later from Settings.`
+-                        : pendingWslChange?.nextValue
+-                          ? gt`T3 Code will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.`
+-                          : gt`T3 Code will restart and bring the Windows backend back up alongside WSL.`}
+-                </AlertDialogDescription>
+-              </AlertDialogHeader>
+-              <AlertDialogFooter>
+-                <AlertDialogClose
+-                  disabled={isUpdatingWslBackend}
+-                  render={<Button variant="outline" disabled={isUpdatingWslBackend} />}
+-                >
+-                  <T>Cancel</T>
+-                </AlertDialogClose>
+-                {pendingWslChange?.kind === "enable" ? (
+-                  <>
+-                    <Button
+-                      variant="outline"
+-                      onClick={() => handleConfirmEnableWsl("wsl-only")}
+-                      disabled={isUpdatingWslBackend || !canManageLocalBackend}
+-                    >
+-                      {isUpdatingWslBackend ? (
+-                        <>
+-                          <Spinner size="sm" />
+-                          <T>Applying…</T>
+-                        </>
+-                      ) : (
+-                        gt`Use only WSL`
+-                      )}
+-                    </Button>
+-                    <Button
+-                      variant="default"
+-                      onClick={() => handleConfirmEnableWsl("both")}
+-                      disabled={isUpdatingWslBackend || !canManageLocalBackend}
+-                    >
+-                      {isUpdatingWslBackend ? (
+-                        <>
+-                          <Spinner size="sm" />
+-                          <T>Applying…</T>
+-                        </>
+-                      ) : (
+-                        gt`Run both backends`
+-                      )}
+-                    </Button>
+-                  </>
+-                ) : (
+-                  <Button
+-                    variant={
+-                      pendingWslChange?.kind === "disable" ||
+-                      (pendingWslChange?.kind === "wsl-only" && pendingWslChange.nextValue)
+-                        ? "destructive"
+-                        : "default"
+-                    }
+-                    onClick={handleConfirmWslChange}
+-                    disabled={isUpdatingWslBackend || !canManageLocalBackend}
+-                  >
+-                    {isUpdatingWslBackend ? (
+-                      <>
+-                        <Spinner size="sm" />
+-                        <T>Applying…</T>
+-                      </>
+-                    ) : pendingWslChange?.kind === "disable" ? (
+-                      pendingWslChange.wasWslOnly ? (
+-                        gt`Switch to Windows`
+-                      ) : (
+-                        gt`Disable WSL`
+-                      )
+-                    ) : pendingWslChange?.kind === "distro" ? (
+-                      gt`Switch distro`
+-                    ) : pendingWslChange?.nextValue ? (
+-                      gt`Restart and enable`
+-                    ) : (
+-                      gt`Restart and disable`
+-                    )}
+-                  </Button>
+-                )}
+-              </AlertDialogFooter>
+-            </AlertDialogPopup>
+-          </AlertDialog>
+-          <AlertDialog
+-            open={disableTailscaleServeDialogOpen && canManageLocalBackend}
+-            onOpenChange={(open) => {
+-              if (isUpdatingTailscaleServe) return;
+-              setDisableTailscaleServeDialogOpen(open);
+-            }}
+-          >
+-            <AlertDialogPopup>
+-              <AlertDialogHeader>
+-                <AlertDialogTitle>
+-                  <T>Disable Tailscale HTTPS?</T>
+-                </AlertDialogTitle>
+-                <AlertDialogDescription>
+-                  <T>T3 Code will restart the local backend without Tailscale Serve.</T>
+-                </AlertDialogDescription>
+-              </AlertDialogHeader>
+-              <AlertDialogFooter>
+-                <AlertDialogClose
+-                  disabled={isUpdatingTailscaleServe}
+-                  render={<Button variant="outline" disabled={isUpdatingTailscaleServe} />}
+-                >
+-                  <T>Cancel</T>
+-                </AlertDialogClose>
++  const localServerTitleAction =
++    primaryEnvironmentId !== null ? (
++      <Menu>
++        <MenuTrigger
++          render={
++            <Button
++              type="button"
++              variant="ghost-muted"
++              size="icon-xs"
++              aria-label={gt`More actions for this machine`}
++            />
++          }
++        >
++          <EllipsisIcon className="size-3.5" />
++        </MenuTrigger>
++        <MenuPopup align="end">
++          {primaryEnvironment ? (
++            <MenuItem
++              onClick={() =>
++                handleSetEnvironmentPinned(
++                  primaryEnvironment.environmentId,
++                  !primaryEnvironment.pinned,
++                )
++              }
++            >
++              {primaryEnvironment.pinned ? <PinOffIcon /> : <PinIcon />}
++              {primaryEnvironment.pinned
++                ? gt({ context: "verb, unpin an environment" })`Unpin`
++                : gt({ context: "verb, pin an environment" })`Pin`}
++            </MenuItem>
++          ) : null}
++          <MenuItem onClick={() => openUseInAnotherApp(primaryEnvironmentId)}>
++            <T>Use in another app (MCP)</T>
++          </MenuItem>
++          <EnvironmentIconMenu
++            environmentId={primaryEnvironmentId}
++            serverConfig={primaryServerConfig}
++          />
++          <MenuItem onClick={() => setRenameEnvironmentId(primaryEnvironmentId)}>
++            <PencilIcon />
++            <T>Rename…</T>
++          </MenuItem>
++        </MenuPopup>
++      </Menu>
++    ) : null;
++
++  const localDialogs = (
++    <>
++      {renameDialog}
++      <AlertDialog
++        open={pendingDesktopServerExposureMode !== null && canManageLocalBackend}
++        onOpenChange={(open) => {
++          if (!open && !isUpdatingDesktopServerExposure) setPendingDesktopServerExposureMode(null);
++        }}
++      >
++        <AlertDialogPopup>
++          <AlertDialogHeader>
++            <AlertDialogTitle>
++              {pendingDesktopServerExposureMode === "network-accessible"
++                ? gt`Enable network access?`
++                : gt`Disable network access?`}
++            </AlertDialogTitle>
++            <AlertDialogDescription>
++              {pendingDesktopServerExposureMode === "network-accessible"
++                ? gt`Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.`
++                : gt`Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. T3 Code will restart.`}
++            </AlertDialogDescription>
++          </AlertDialogHeader>
++          <AlertDialogFooter>
++            <AlertDialogClose
++              disabled={isUpdatingDesktopServerExposure}
++              render={<Button variant="outline" disabled={isUpdatingDesktopServerExposure} />}
++            >
++              <span className="[text-box:trim-both_cap_alphabetic]">
++                <T>Cancel</T>
++              </span>
++            </AlertDialogClose>
++            <Button
++              variant="default"
++              onClick={handleConfirmDesktopServerExposureChange}
++              disabled={
++                !canManageLocalBackend ||
++                pendingDesktopServerExposureMode === null ||
++                isUpdatingDesktopServerExposure
++              }
++            >
++              {isUpdatingDesktopServerExposure && <Spinner size="sm" />}
++              <span className="[text-box:trim-both_cap_alphabetic]">
++                {isUpdatingDesktopServerExposure
++                  ? gt`Restarting…`
++                  : pendingDesktopServerExposureMode === "network-accessible"
++                    ? gt`Restart and enable`
++                    : gt`Restart and disable`}
++              </span>
++            </Button>
++          </AlertDialogFooter>
++        </AlertDialogPopup>
++      </AlertDialog>
++      <AlertDialog
++        open={isWslConfirmDialogOpen && canManageLocalBackend}
++        onOpenChange={(open) => {
++          if (isUpdatingWslBackend) return;
++          if (!open) setPendingWslChange(null);
++        }}
++      >
++        <AlertDialogPopup>
++          <AlertDialogHeader>
++            <AlertDialogTitle>
++              {pendingWslChange?.kind === "disable"
++                ? pendingWslChange.wasWslOnly
++                  ? gt`Turn off WSL and switch back to Windows?`
++                  : gt`Disable WSL backend?`
++                : pendingWslChange?.kind === "distro"
++                  ? gt`Switch WSL distro?`
++                  : pendingWslChange?.kind === "enable"
++                    ? gt`Start the WSL backend`
++                    : pendingWslChange?.nextValue
++                      ? gt`Run only the WSL backend?`
++                      : gt`Re-enable the Windows backend?`}
++            </AlertDialogTitle>
++            <AlertDialogDescription>
++              {pendingWslChange?.kind === "disable"
++                ? pendingWslChange.wasWslOnly
++                  ? gt`T3 Code will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.`
++                  : gt`The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in T3 Code until you re-enable WSL.`
++                : pendingWslChange?.kind === "distro"
++                  ? gt`T3 Code will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.`
++                  : pendingWslChange?.kind === "enable"
++                    ? gt`Run the WSL backend alongside the Windows one, or stop the Windows backend and use only WSL? You can change this later from Settings.`
++                    : pendingWslChange?.nextValue
++                      ? gt`T3 Code will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.`
++                      : gt`T3 Code will restart and bring the Windows backend back up alongside WSL.`}
++            </AlertDialogDescription>
++          </AlertDialogHeader>
++          <AlertDialogFooter>
++            <AlertDialogClose
++              disabled={isUpdatingWslBackend}
++              render={<Button variant="outline" disabled={isUpdatingWslBackend} />}
++            >
++              <T>Cancel</T>
++            </AlertDialogClose>
++            {pendingWslChange?.kind === "enable" ? (
++              <>
+                 <Button
+-                  variant="destructive"
+-                  onClick={() => void handleConfirmTailscaleServeDisable()}
+-                  disabled={isUpdatingTailscaleServe || !canManageLocalBackend}
++                  variant="outline"
++                  onClick={() => handleConfirmEnableWsl("wsl-only")}
++                  disabled={isUpdatingWslBackend || !canManageLocalBackend}
+                 >
+-                  {isUpdatingTailscaleServe ? (
++                  {isUpdatingWslBackend ? (
+                     <>
+                       <Spinner size="sm" />
+-                      <T>Restarting…</T>
++                      <T>Applying…</T>
+                     </>
+                   ) : (
+-                    gt`Restart and disable`
++                    gt`Use only WSL`
+                   )}
+                 </Button>
+-              </AlertDialogFooter>
+-            </AlertDialogPopup>
+-          </AlertDialog>
+-          <Dialog
+-            open={pendingTailscaleServeSetup !== null}
+-            onOpenChange={(open) => {
+-              if (isUpdatingTailscaleServe) return;
+-              if (!open) setPendingTailscaleServeSetup(null);
+-            }}
+-          >
+-            <DialogPopup className="max-w-md">
+-              <DialogHeader>
+-                <DialogTitle>
+-                  <T>Set up Tailscale HTTPS?</T>
+-                </DialogTitle>
+-                <DialogDescription>
+-                  <T>
+-                    T3 Code will restart the local backend with Tailscale Serve enabled and ask
+-                    Tailscale to proxy HTTPS traffic to this backend.
+-                  </T>
+-                </DialogDescription>
+-              </DialogHeader>
+-              <DialogPanel>
+-                <label className="block">
+-                  <span className="text-sm font-medium text-foreground">
+-                    <T>HTTPS port</T>
+-                  </span>
+-                  <Input
+-                    className="mt-2"
+-                    type="number"
+-                    inputMode="numeric"
+-                    min={1}
+-                    max={65_535}
+-                    step={1}
+-                    value={tailscaleServePortInput}
+-                    onChange={(event) => setTailscaleServePortInput(event.target.value)}
+-                    disabled={isUpdatingTailscaleServe}
+-                  />
+-                </label>
+-                {!isTailscaleServePortValid ? (
+-                  <p className="mt-2 text-xs text-destructive">
+-                    <T>Enter a port from 1 to 65535.</T>
+-                  </p>
+-                ) : null}
+-                <div className="rounded-md border border-border/70 bg-muted/20 px-3 py-2">
+-                  <p className="text-xs font-medium text-muted-foreground">
+-                    <T>HTTPS endpoint</T>
+-                  </p>
+-                  <Tooltip>
+-                    <TooltipTrigger
+-                      render={
+-                        <p className="mt-1 truncate text-sm text-foreground">
+-                          {pendingTailscaleServeBaseUrl ?? gt`Pending MagicDNS endpoint`}
+-                        </p>
+-                      }
+-                    />
+-                    {pendingTailscaleServeBaseUrl ? (
+-                      <TooltipPopup side="top">{pendingTailscaleServeBaseUrl}</TooltipPopup>
+-                    ) : null}
+-                  </Tooltip>
+-                </div>
+-              </DialogPanel>
+-              <DialogFooter>
+-                <DialogClose
+-                  disabled={isUpdatingTailscaleServe}
+-                  render={<Button variant="outline" disabled={isUpdatingTailscaleServe} />}
+-                >
+-                  <T>Cancel</T>
+-                </DialogClose>
+                 <Button
+-                  onClick={() => void handleConfirmTailscaleServeSetup()}
+-                  disabled={isUpdatingTailscaleServe || !isTailscaleServePortValid}
++                  variant="default"
++                  onClick={() => handleConfirmEnableWsl("both")}
++                  disabled={isUpdatingWslBackend || !canManageLocalBackend}
+                 >
+-                  {isUpdatingTailscaleServe ? (
++                  {isUpdatingWslBackend ? (
+                     <>
+                       <Spinner size="sm" />
+-                      <T>Restarting…</T>
++                      <T>Applying…</T>
+                     </>
+                   ) : (
+-                    gt`Enable`
++                    gt`Run both backends`
+                   )}
+                 </Button>
+-              </DialogFooter>
+-            </DialogPopup>
+-          </Dialog>
+-        </>
+-      ) : (
+-        <SettingsSection {...searchableSetting("connections-environment")}>
+-          <SettingsRow
+-            title={gt`No environment selected`}
+-            description={gt`Connect an environment to view its settings and access.`}
+-          />
+-        </SettingsSection>
+-      )}
++              </>
++            ) : (
++              <Button
++                variant={
++                  pendingWslChange?.kind === "disable" ||
++                  (pendingWslChange?.kind === "wsl-only" && pendingWslChange.nextValue)
++                    ? "destructive"
++                    : "default"
++                }
++                onClick={handleConfirmWslChange}
++                disabled={isUpdatingWslBackend || !canManageLocalBackend}
++              >
++                {isUpdatingWslBackend ? (
++                  <>
++                    <Spinner size="sm" />
++                    <T>Applying…</T>
++                  </>
++                ) : pendingWslChange?.kind === "disable" ? (
++                  pendingWslChange.wasWslOnly ? (
++                    gt`Switch to Windows`
++                  ) : (
++                    gt`Disable WSL`
++                  )
++                ) : pendingWslChange?.kind === "distro" ? (
++                  gt`Switch distro`
++                ) : pendingWslChange?.nextValue ? (
++                  gt`Restart and enable`
++                ) : (
++                  gt`Restart and disable`
++                )}
++              </Button>
++            )}
++          </AlertDialogFooter>
++        </AlertDialogPopup>
++      </AlertDialog>
++      <AlertDialog
++        open={disableTailscaleServeDialogOpen && canManageLocalBackend}
++        onOpenChange={(open) => {
++          if (isUpdatingTailscaleServe) return;
++          setDisableTailscaleServeDialogOpen(open);
++        }}
++      >
++        <AlertDialogPopup>
++          <AlertDialogHeader>
++            <AlertDialogTitle>
++              <T>Disable Tailscale HTTPS?</T>
++            </AlertDialogTitle>
++            <AlertDialogDescription>
++              <T>T3 Code will restart the local backend without Tailscale Serve.</T>
++            </AlertDialogDescription>
++          </AlertDialogHeader>
++          <AlertDialogFooter>
++            <AlertDialogClose
++              disabled={isUpdatingTailscaleServe}
++              render={<Button variant="outline" disabled={isUpdatingTailscaleServe} />}
++            >
++              <T>Cancel</T>
++            </AlertDialogClose>
++            <Button
++              variant="destructive"
++              onClick={() => void handleConfirmTailscaleServeDisable()}
++              disabled={isUpdatingTailscaleServe || !canManageLocalBackend}
++            >
++              {isUpdatingTailscaleServe ? (
++                <>
++                  <Spinner size="sm" />
++                  <T>Restarting…</T>
++                </>
++              ) : (
++                gt`Restart and disable`
++              )}
++            </Button>
++          </AlertDialogFooter>
++        </AlertDialogPopup>
++      </AlertDialog>
++      <Dialog
++        open={pendingTailscaleServeSetup !== null}
++        onOpenChange={(open) => {
++          if (isUpdatingTailscaleServe) return;
++          if (!open) setPendingTailscaleServeSetup(null);
++        }}
++      >
++        <DialogPopup className="max-w-md">
++          <DialogHeader>
++            <DialogTitle>
++              <T>Set up Tailscale HTTPS?</T>
++            </DialogTitle>
++            <DialogDescription>
++              <T>
++                T3 Code will restart the local backend with Tailscale Serve enabled and ask
++                Tailscale to proxy HTTPS traffic to this backend.
++              </T>
++            </DialogDescription>
++          </DialogHeader>
++          <DialogPanel>
++            <label className="block">
++              <span className="text-sm font-medium text-foreground">
++                <T>HTTPS port</T>
++              </span>
++              <Input
++                className="mt-2"
++                type="number"
++                inputMode="numeric"
++                min={1}
++                max={65_535}
++                step={1}
++                value={tailscaleServePortInput}
++                onChange={(event) => setTailscaleServePortInput(event.target.value)}
++                disabled={isUpdatingTailscaleServe}
++              />
++            </label>
++            {!isTailscaleServePortValid ? (
++              <p className="mt-2 text-xs text-destructive">
++                <T>Enter a port from 1 to 65535.</T>
++              </p>
++            ) : null}
++            <div className="rounded-md border border-border/70 bg-muted/20 px-3 py-2">
++              <p className="text-xs font-medium text-muted-foreground">
++                <T>HTTPS endpoint</T>
++              </p>
++              <Tooltip>
++                <TooltipTrigger
++                  render={
++                    <p className="mt-1 truncate text-sm text-foreground">
++                      {pendingTailscaleServeBaseUrl ?? gt`Pending MagicDNS endpoint`}
++                    </p>
++                  }
++                />
++                {pendingTailscaleServeBaseUrl ? (
++                  <TooltipPopup side="top">{pendingTailscaleServeBaseUrl}</TooltipPopup>
++                ) : null}
++              </Tooltip>
++            </div>
++          </DialogPanel>
++          <DialogFooter>
++            <DialogClose
++              disabled={isUpdatingTailscaleServe}
++              render={<Button variant="outline" disabled={isUpdatingTailscaleServe} />}
++            >
++              <T>Cancel</T>
++            </DialogClose>
++            <Button
++              onClick={() => void handleConfirmTailscaleServeSetup()}
++              disabled={isUpdatingTailscaleServe || !isTailscaleServePortValid}
++            >
++              {isUpdatingTailscaleServe ? (
++                <>
++                  <Spinner size="sm" />
++                  <T>Restarting…</T>
++                </>
++              ) : (
++                gt`Enable`
++              )}
++            </Button>
++          </DialogFooter>
++        </DialogPopup>
++      </Dialog>
+     </>
+   );
+ 
+-  if (showsAccess) return primarySettings;
+-
    return (
 -    <SettingsPageContainer>
-+    <SettingsPageContainer searchTargetFallbacks={accessSearchFallbacks}>
-       {desktopBridge ? (
-@@ -1628,5 +1688,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
-       ) : null}
-+      {isElectron && !isMacPlatform(navigator.platform) ? (
-+        <SettingsSection id="background" title={gt`Background`}>
-+          <KeepRunningInTrayRow />
-+        </SettingsSection>
-+      ) : null}
-       <SettingsSection
-         {...searchableSetting("remote-environments")}
+-      {desktopBridge ? (
+-        <SettingsSection id="this-app" title={gt`This app`}>
+-          <LocalEnvironmentSetting />
+-        </SettingsSection>
+-      ) : null}
+-      <SettingsSection
+-        {...searchableSetting("remote-environments")}
 -        title={gt`Machines`}
-+        title={gt`Environments`}
-         titleAction={
-@@ -1672,3 +1737,2 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+-        titleAction={
+-          roomForMap ? (
+-            <ToggleGroup
+-              aria-label={gt`Show environments as`}
+-              value={[environmentsView]}
+-              onValueChange={(next) => {
+-                const value = next[0];
+-                if (value === "map" || value === "list") setPickedEnvironmentsView(value);
+-              }}
+-            >
+-              <Toggle value="map">
+-                {gt({ context: "view switch: show machines as a diagram" })`Map`}
+-              </Toggle>
+-              <Toggle value="list">
+-                {gt({ context: "view switch: show items as a list" })`List`}
+-              </Toggle>
+-            </ToggleGroup>
++    <SettingsPageContainer
++      searchTargetFallbacks={{
++        "authorized-clients": ALL_CLIENTS_SECTION_ID,
++        "create-pairing-link": "remote-environments",
++      }}
++    >
++      <MachinesUnifiedView
++        view={environmentsView}
++        roomForMap={roomForMap}
++        onViewChange={setPickedEnvironmentsView}
++        primaryEnvironment={primaryEnvironment}
++        listedEnvironments={listedEnvironments}
++        serverUpdatesAction={
++          savedServerUpdateTargets.length > 0 ? (
++            <ServerUpdatesAction targets={savedServerUpdateTargets} variant="ghost-muted" />
+           ) : null
+         }
+-        headerAction={
+-          <div className="flex items-center gap-1">
+-            {savedServerUpdateTargets.length > 0 ? (
+-              <ServerUpdatesAction targets={savedServerUpdateTargets} variant="ghost-muted" />
+-            ) : null}
+-            {/* Actions on several machines at once, such as linking several, go here. */}
+-            <AddEnvironmentDialog
+-              key={addPrefill?.environmentId ?? "any"}
+-              open={addBackendDialogOpen || addPrefill !== null}
+-              prefill={addPrefill}
+-              routeTarget={routeTarget}
+-              error={savedBackendError}
+-              savedEnvironments={savedEnvironments}
+-              onOpenChange={handleAddBackendDialogOpenChange}
+-              onErrorChange={setSavedBackendError}
+-            />
+-          </div>
+-        }
+-      >
+-        {desktopBridge && <MachineConnections setEnabled={handleSetSavedBackendEnabled} />}
+-        {environmentsView === "map" ? (
++        closeAddDialog={() => handleAddBackendDialogOpenChange(false)}
++        renderAddMachineDialog={({ discoveredSection, trigger }) => (
++          <AddEnvironmentDialog
++            key={addPrefill?.environmentId ?? "any"}
++            open={addBackendDialogOpen || addPrefill !== null}
++            prefill={addPrefill}
++            routeTarget={routeTarget}
++            error={savedBackendError}
++            savedEnvironments={savedEnvironments}
++            onOpenChange={handleAddBackendDialogOpenChange}
++            onErrorChange={setSavedBackendError}
++            trigger={trigger}
++            discoveredSection={discoveredSection}
++          />
++        )}
++        topologyView={
            <EnvironmentsMap
 -            footerId={searchableSetting("linked-environments").id}
              onAddEnvironment={openAddEnvironment}
-@@ -1747,14 +1811,13 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+             renderSavedEnvironment={(environment) =>
+@@ -1697,41 +1453,29 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+             )}
+           />
+-        ) : (
++        }
++        localServerContent={localServerContent}
++        localServerTitleAction={localServerTitleAction}
++        isPrimaryReachableRemotely={isLocalBackendNetworkAccessible || !!tailscaleHttpsEndpoint}
++        localSharing={{
++          servedByEnvironment: isPrimaryAccess,
++          endpointUrl: desktopServerExposureState?.endpointUrl,
++          endpoints: visibleDesktopAdvertisedEndpoints,
++          defaultEndpointKey: defaultDesktopAdvertisedEndpointKey,
++        }}
++        removingEnvironmentId={removingSavedEnvironmentId}
++        onSetEnabled={handleSetSavedBackendEnabled}
++        onSetPinned={handleSetEnvironmentPinned}
++        onRemove={handleRemoveSavedBackend}
++        onAddRoute={openAddRoute}
++        initialHashTarget={hashTarget}
++        routingAndSharing={
+           <>
+-            {listedEnvironments.map((environment, index) => {
+-              const showPinnedHeading = hasPinnedListedEnvironments && index === 0;
+-              const showOtherHeading =
+-                hasPinnedListedEnvironments &&
+-                isPinnedSectionBoundary(listedEnvironments, index, (candidate) => candidate.pinned);
+-              return (
+-                <Fragment key={environment.environmentId}>
+-                  {showPinnedHeading ? (
+-                    <div className="bg-muted/20 px-3 py-1.5 text-xs font-medium text-muted-foreground sm:px-4">
+-                      <T context="section heading for pinned environments">Pinned</T>
+-                    </div>
+-                  ) : null}
+-                  {showOtherHeading ? (
+-                    <div className="bg-muted/20 px-3 py-1.5 text-xs font-medium text-muted-foreground sm:px-4">
+-                      <T context="section heading for unpinned environments">Other environments</T>
+-                    </div>
+-                  ) : null}
+-                  <SavedBackendListRow
+-                    environment={environment}
+-                    removingEnvironmentId={removingSavedEnvironmentId}
+-                    onSetEnabled={handleSetSavedBackendEnabled}
+-                    onSetPinned={handleSetEnvironmentPinned}
+-                    onRemove={handleRemoveSavedBackend}
+-                    onAddRoute={openAddRoute}
+-                  />
+-                </Fragment>
+-              );
+-            })}
+-            <CloudRemoteEnvironmentRows
+-              primaryEnvironmentId={primaryEnvironmentId}
+-              savedEnvironments={savedEnvironments}
+-            />
++            <LoadBalancingSettings environments={loadBalancingEnvironments} />
++            <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
++            <AccessSettingsSection />
+           </>
+-        )}
+-      </SettingsSection>
++        }
++      />
++      {localDialogs}
+       {hasCloudPublicConfig() ? (
+         <RemoveT3ConnectEnvironmentDialog
+@@ -1746,16 +1490,4 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+         />
        ) : null}
 -      {environmentsView === "list"
 -        ? peerLinkHosts.map((environment, index) => (
@@ -1581,18 +3408,10 @@ index 893db32..8a22001 100644
 -            />
 -          ))
 -        : null}
-+      {peerLinkHosts.map((environment, index) => (
-+        <LinkedEnvironmentsSettings
-+          key={environment.environmentId}
-+          environmentId={environment.environmentId}
-+          environmentLabel={peerLinkHosts.length > 1 ? environment.label : null}
-+          isSearchTarget={index === 0}
-+        />
-+      ))}
-       <LoadBalancingSettings environments={loadBalancingEnvironments} />
-       <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
-+      <AccessSettingsContent />
+-      <LoadBalancingSettings environments={loadBalancingEnvironments} />
+-      <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
      </SettingsPageContainer>
+   );
 diff --git a/apps/web/src/components/settings/DiagnosticsSettings.logic.ts b/apps/web/src/components/settings/DiagnosticsSettings.logic.ts
 index 411bf00..cab352f 100644
 --- a/apps/web/src/components/settings/DiagnosticsSettings.logic.ts
@@ -1895,6 +3714,33 @@ index d0b30ef..ab4b2ff 100644
 +        resourceHistory={resourceData ?? null}
 +      />
        {exportFormEnvironmentId === environmentId && <TelemetryExportSettings />}
+diff --git a/apps/web/src/components/settings/FoldedSettingsSection.tsx b/apps/web/src/components/settings/FoldedSettingsSection.tsx
+index 9bb3f86..9dfef2f 100644
+--- a/apps/web/src/components/settings/FoldedSettingsSection.tsx
++++ b/apps/web/src/components/settings/FoldedSettingsSection.tsx
+@@ -13,4 +13,5 @@ export function FoldedSettingsSection({
+   control,
+   headerPlacement = "inside",
++  embedded = false,
+   children,
+ }: {
+@@ -19,4 +20,5 @@ export function FoldedSettingsSection({
+   readonly summary?: string | null;
+   readonly control?: ReactNode;
++  readonly embedded?: boolean;
+   readonly headerPlacement?: "inside" | "outside";
+   readonly children: ReactNode;
+@@ -66,5 +68,9 @@ export function FoldedSettingsSection({
+   return (
+     <section id={id} ref={targetRef} tabIndex={-1} className="outline-none">
+-      <Collapsible open={open} onOpenChange={setOpen} render={<SettingsGroup divided={false} />}>
++      <Collapsible
++        open={open}
++        onOpenChange={setOpen}
++        render={embedded ? <div /> : <SettingsGroup divided={false} />}
++      >
+         {/* Controls drop below the title once it and 2.5rem of summary no longer fit beside them. */}
+         <div className="flex flex-wrap items-center gap-x-4 px-3 sm:px-4">
 diff --git a/apps/web/src/components/settings/IntegrationsSettings.tsx b/apps/web/src/components/settings/IntegrationsSettings.tsx
 index 7e15b6b..26b8f56 100644
 --- a/apps/web/src/components/settings/IntegrationsSettings.tsx
@@ -1996,6 +3842,16 @@ index 5f0f1b5..d51b06e 100644
 +          <Link to="/settings/connections" className="underline underline-offset-2">
 +            Machines
            </Link>
+diff --git a/apps/web/src/components/settings/LoadBalancingSettings.tsx b/apps/web/src/components/settings/LoadBalancingSettings.tsx
+index f3f4da0..c01a9ce 100644
+--- a/apps/web/src/components/settings/LoadBalancingSettings.tsx
++++ b/apps/web/src/components/settings/LoadBalancingSettings.tsx
+@@ -70,4 +70,5 @@ export function LoadBalancingSettings({
+   return (
+     <FoldedSettingsSection
++      embedded
+       id={id}
+       title={title}
 diff --git a/apps/web/src/components/settings/MobileAppSettingsRow.tsx b/apps/web/src/components/settings/MobileAppSettingsRow.tsx
 deleted file mode 100644
 index e12908f..0000000
@@ -2075,6 +3931,27 @@ index e12908f..0000000
 -    />
 -  );
 -}
+diff --git a/apps/web/src/components/settings/PullRequestRoutingSettings.tsx b/apps/web/src/components/settings/PullRequestRoutingSettings.tsx
+index 89a39af..1631b8e 100644
+--- a/apps/web/src/components/settings/PullRequestRoutingSettings.tsx
++++ b/apps/web/src/components/settings/PullRequestRoutingSettings.tsx
+@@ -71,4 +71,5 @@ export function PullRequestRoutingSettings({
+   return (
+     <FoldedSettingsSection
++      embedded
+       id={id}
+       title={title}
+diff --git a/apps/web/src/components/settings/SavedEnvironmentRows.tsx b/apps/web/src/components/settings/SavedEnvironmentRows.tsx
+index 80d74d4..d83bb41 100644
+--- a/apps/web/src/components/settings/SavedEnvironmentRows.tsx
++++ b/apps/web/src/components/settings/SavedEnvironmentRows.tsx
+@@ -138,5 +138,5 @@ export function savedBackendStatus(
+ }
+ 
+-function useCopyMcpUrl() {
++export function useCopyMcpUrl() {
+   const messages = useMessages();
+   const gt = useGT();
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
 index cc41792..d0b7efd 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
@@ -2520,15 +4397,60 @@ index cc41792..d0b7efd 100644
 +          description={gt`Relay collects no telemetry. It sends no product usage data, error reports, or diagnostics from this app. Data leaves this device only when you export a file or file a report yourself.`}
            control={
 diff --git a/apps/web/src/components/settings/SettingsScopeSentence.tsx b/apps/web/src/components/settings/SettingsScopeSentence.tsx
-index 358fca9..cb422c8 100644
+index 358fca9..940fb13 100644
 --- a/apps/web/src/components/settings/SettingsScopeSentence.tsx
 +++ b/apps/web/src/components/settings/SettingsScopeSentence.tsx
-@@ -89,3 +89,4 @@ export function SettingsScopeSentence() {
+@@ -1,4 +1,3 @@
+ import { useAtomValue } from "@effect/atom-react";
+-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+ import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
+@@ -41,5 +40,5 @@ import {
+ } from "../ui/menu";
+ import { PickerRowContent } from "../ui/picker-row-content";
+-import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
++import { useOptionalSettingsScope } from "./SettingsScopeContext";
+ import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
+ import {
+@@ -61,5 +60,4 @@ import {
+   settingsScopeProjectMachines,
+ } from "./settingsScopeAxis";
+-import { useAccessEnvironment } from "./useAccessEnvironment";
+ import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
+ 
+@@ -88,5 +86,4 @@ export function SettingsScopeSentence() {
+   const pathname = useRenderedSettingsPathname();
    const { environments } = useEnvironments();
 -  if (pathname === "/settings/access") return <AccessScopeSentence />;
-+  if (pathname === "/settings/access" || pathname === "/settings/connections")
-+    return <AccessScopeSentence />;
    if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
+   const props: SettingsScopeMenuProps = {
+@@ -162,26 +159,4 @@ export function SettingsScopeSentence() {
+ }
+ 
+-/** Access has no projects, so a picked one is left alone and not shown. */
+-function AccessScopeSentence() {
+-  const { search, selectScope } = useSettingsScope();
+-  const machine = search.machine === undefined ? null : EnvironmentId.make(search.machine);
+-  const { candidates } = useAccessEnvironment(machine);
+-  if (candidates.length < 2) return null;
+-  return (
+-    <p className="flex min-w-0 flex-wrap items-center gap-1.5 px-3 text-sm text-muted-foreground sm:px-4">
+-      <span className="shrink-0">
+-        <T>Showing access for</T>
+-      </span>
+-      <EnvironmentScopeMenu
+-        value={{ machine: search.machine }}
+-        groups={[]}
+-        environments={candidates}
+-        singleEnvironment={false}
+-        onChange={(next) => selectScope({ ...search, machine: next.machine })}
+-      />
+-    </p>
+-  );
+-}
+-
+ interface ScopeOption {
+   value: string;
 diff --git a/apps/web/src/components/settings/SettingsSidebarNav.tsx b/apps/web/src/components/settings/SettingsSidebarNav.tsx
 index d43416c..4f207d7 100644
 --- a/apps/web/src/components/settings/SettingsSidebarNav.tsx
@@ -2930,38 +4852,51 @@ index 9c4b52f..a2aa993 100644
 +        </div>
        )}
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 771a9da..c60c10e 100644
+index 0935b16..074af2a 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -84,2 +84,4 @@ export interface SettingsSearchItem {
+@@ -83,4 +83,6 @@ export interface SettingsSearchItem {
+   readonly secondary?: boolean;
    readonly requiresThreadAutoSettlement?: boolean;
 +  /** Keeps the title lookup for a row while leaving the row out of search results. */
 +  readonly hiddenFromSearch?: boolean;
  }
-@@ -117,3 +119,3 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
+ 
+@@ -116,5 +118,5 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
+   "/settings/threads": msg("Threads"),
    "/settings/browser": msg("Browser"),
 -  "/settings/devices": msg("Devices"),
 +  "/settings/devices": msg("Mobile devices"),
    "/settings/scheduled-tasks": msg("Scheduled tasks"),
-@@ -123,3 +125,3 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
+   "/settings/tools": msg("Tools"),
+@@ -122,5 +124,5 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
+   "/settings/worktrees": msg("Worktrees"),
    "/settings/connections": msg("Machines"),
 -  "/settings/access": msg("Sharing & access"),
 +  "/settings/access": msg("Machines"),
    "/settings/secrets": msg("Secrets"),
-@@ -138,3 +140,2 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> =
+   "/settings/maintenance": msg("Maintenance"),
+@@ -137,5 +139,4 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> =
+   ...SETTINGS_SECTION_LABELS,
    "/settings/source-control": msg({ context: "settings navigation item" })`Source control & issues`,
 -  "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,
  };
-@@ -179,3 +180,3 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+ 
+@@ -178,5 +179,5 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+   {
      heading: msg("Connections"),
 -    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],
 +    paths: ["/settings/connections", "/settings/secrets"],
    },
-@@ -647,2 +648,3 @@ const SETTINGS_SEARCH_ITEMS = [
+   {
+@@ -660,4 +661,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     to: "/settings/labs",
      scope: "environment-defaults",
 +    cloudOnly: true,
      searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
-@@ -842,6 +844,4 @@ const SETTINGS_SEARCH_ITEMS = [
+   },
+@@ -855,8 +857,6 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "keep-running-in-tray",
      title: msg("Keep running in tray"),
 -    to: "/settings/labs",
 -    searchTerms: [
@@ -2970,7 +4905,9 @@ index 771a9da..c60c10e 100644
 +    to: "/settings/connections",
 +    searchTerms: [msg("system tray background desktop close window minimize hide server agents")],
      desktopOnly: true,
-@@ -902,9 +902,2 @@ const SETTINGS_SEARCH_ITEMS = [
+     nonMacOnly: true,
+@@ -915,11 +915,4 @@ const SETTINGS_SEARCH_ITEMS = [
+     searchTerms: [msg("notification sound quiet completion finished approval input failure")],
    },
 -  {
 -    id: "host-request-notifications",
@@ -2980,11 +4917,15 @@ index 771a9da..c60c10e 100644
 -    searchTerms: [msg("Notifications"), msg("Add machine")],
 -  },
    {
-@@ -919,2 +912,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "in-app-notifications",
+@@ -932,4 +925,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Telemetry"),
      to: "/settings/general",
 +    hiddenFromSearch: true,
      searchTerms: [
-@@ -1194,7 +1188,11 @@ const SETTINGS_SEARCH_ITEMS = [
+       msg("Privacy & telemetry"),
+@@ -1207,23 +1201,21 @@ const SETTINGS_SEARCH_ITEMS = [
+   },
    {
 -    id: "update-track",
 -    title: msg("Update track"),
@@ -3000,7 +4941,7 @@ index 771a9da..c60c10e 100644
 +      ),
 +    ],
    },
-@@ -1202,13 +1200,7 @@ const SETTINGS_SEARCH_ITEMS = [
+   {
      id: "cli-command",
 -    title: msg("t3 command"),
 +    title: msg("Upstream CLI"),
@@ -3016,105 +4957,144 @@ index 771a9da..c60c10e 100644
 -    searchTerms: [msg("phone tablet iPhone iPad iOS Android App Store Google Play QR")],
 -  },
    {
-@@ -1237,3 +1229,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "welcome-page",
+@@ -1250,5 +1242,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "diagnostics",
      title: msg("Diagnostics"),
 -    to: "/settings/maintenance",
 +    to: "/settings/about",
      searchTerms: [
-@@ -1258,2 +1250,3 @@ const SETTINGS_SEARCH_ITEMS = [
+       msg("Trace Diagnostics"),
+@@ -1271,4 +1263,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Agent feedback"),
      to: "/settings/maintenance",
 +    hiddenFromSearch: true,
      scope: "environment-defaults",
-@@ -1652,3 +1645,3 @@ const SETTINGS_SEARCH_ITEMS = [
-     title: msg("Clients on every environment"),
+     agentFeedbackOnly: true,
+@@ -1664,6 +1657,6 @@ const SETTINGS_SEARCH_ITEMS = [
+   {
+     id: "all-clients",
+-    title: msg("Clients on every environment"),
 -    to: "/settings/access",
++    title: msg("Paired devices & links"),
 +    to: "/settings/connections",
      searchTerms: [msg("devices browsers sessions access revoke last connected everywhere")],
-@@ -1658,3 +1651,3 @@ const SETTINGS_SEARCH_ITEMS = [
+   },
+@@ -1671,5 +1664,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "environment-icon",
      title: msg("Environment icon"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "connections-environment",
-@@ -1672,3 +1665,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     searchTerms: [msg("machine glyph sidebar mac mini studio laptop desktop server cloud vm")],
+@@ -1685,5 +1678,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "network-access",
      title: msg("Network access"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "connections-environment",
-@@ -1680,3 +1673,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     searchTerms: [msg("expose backend remote pairing local machine interfaces host restart")],
+@@ -1693,5 +1686,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "tailscale-https",
      title: msg("Tailscale HTTPS"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "connections-environment",
-@@ -1689,3 +1682,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     searchTerms: [msg("serve magicdns endpoint remote secure network")],
+@@ -1702,5 +1695,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "wsl-backend",
      title: msg("WSL backend"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      searchTerms: [
-@@ -1704,3 +1697,3 @@ const SETTINGS_SEARCH_ITEMS = [
+       msg(
+@@ -1717,5 +1710,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     localEnvironmentOnly: true,
      title: msg("T3 Connect"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "access-settings",
-@@ -1714,3 +1707,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t3 chat")],
+@@ -1727,5 +1720,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     localEnvironmentOnly: true,
      title: msg("MCP URL"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "connections-environment",
-@@ -1721,3 +1714,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     searchTerms: [msg("outside agents chatgpt claude codex hosted bot oauth server address copy")],
+@@ -1734,5 +1727,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "connect-device-approval",
      title: msg("Require approval for new devices"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "access-settings",
-@@ -1733,3 +1726,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     searchTerms: [
+@@ -1746,5 +1739,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     localEnvironmentOnly: true,
      title: msg("Hold webhooks while offline"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "access-settings",
-@@ -1743,3 +1736,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     searchTerms: [msg("webhook automations offline queue mailbox t3 connect")],
+@@ -1756,5 +1749,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     localEnvironmentOnly: true,
      title: msg("Publish agent activity"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "access-settings",
-@@ -1751,3 +1744,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     searchTerms: [msg("mobile push notifications live activities cloud tunnel")],
+@@ -1764,5 +1757,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "preview-tunnel",
      title: msg("Preview tunnel"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "access-settings",
-@@ -1760,3 +1753,3 @@ const SETTINGS_SEARCH_ITEMS = [
+     searchTerms: [
+@@ -1773,5 +1766,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "connections-environment",
      title: msg("This machine"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      searchTerms: [
-@@ -1777,5 +1770,5 @@ const SETTINGS_SEARCH_ITEMS = [
-     id: "remote-environments",
--    title: msg("Machines"),
-+    title: msg("Environments"),
+       msg(
+@@ -1783,5 +1776,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     id: "linked-environments",
+     peerLinksOnly: true,
+-    title: msg("Linked environments"),
++    title: msg("Agent links"),
+     to: "/settings/connections",
+     targetId: "linked-environments",
+@@ -1792,5 +1785,9 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Machines"),
      to: "/settings/connections",
 -    searchTerms: [msg("environments health machines add pair backend host code ssh config agent tunnel saved t3 connect")],
-+    searchTerms: [msg("machines environments health add pair backend host code ssh config agent tunnel saved t3 connect")],
++    searchTerms: [
++      msg(
++        "machines environments health add pair backend host code ssh config agent tunnel saved t3 connect",
++      ),
++    ],
    },
-@@ -1975,2 +1968,3 @@ export function filterAvailableSettingsSearchItems(
+   {
+@@ -1988,4 +1985,5 @@ export function filterAvailableSettingsSearchItems(
+   return items.filter(
      (item) =>
 +      !item.hiddenFromSearch &&
        (!item.cloudOnly || availability.hasCloudPublicConfig) &&
-@@ -2001,2 +1995,3 @@ export function settingsForThisPlatform(
+       (!item.environmentOnly || availability.hasEnvironment) &&
+@@ -2014,4 +2012,5 @@ export function settingsForThisPlatform(
+   return items.filter(
      (item) =>
 +      !item.hiddenFromSearch &&
        (isElectron || item.desktopOnly !== true) &&
-@@ -2025,5 +2020,4 @@ export function searchSettings(
- 
--  return settingsForThisPlatform(items)
--    .flatMap((item, index) => {
--      const title = normalizeSearchText(mSource(item.title));
-+  return settingsForThisPlatform(items).flatMap((item, index) => {
-+    const title = normalizeSearchText(mSource(item.title));
-       // The title as displayed, so search also works in the active language.
-@@ -2037,2 +2031,5 @@ export function searchSettings(
+       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
+@@ -2050,4 +2049,7 @@ export function searchSettings(
+         displayedTitle,
          normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
 +        ...(item.to === "/settings/connections" || item.to === "/settings/access"
 +          ? ["sharing access"]
 +          : []),
          normalizeSearchText(displayedNavLabel),
+         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mSource(term))),
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 index f46d659..ce5287b 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
