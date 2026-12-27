@@ -1,6 +1,7 @@
 """The hub: one HTTP service on the tailnet serving
   POST /report      reporter ingestion (machine identified by its Tailscale IP)
   /machines         desktop discovery and monitoring
+  GET/PUT /theme    optional theme sync across Relay desktops
   /mcp              MCP over streamable HTTP for agents
   /                 web dashboard (view devices, edit descriptions/tags, prune notes)
 Only tailnet nodes owned by allowed logins may connect (default: the hub node's owner).
@@ -25,9 +26,16 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 from . import server, tailnet
 from .health import ALWAYS_ON_TAG
 from .store import HarnessError
+from .theme_sync import (
+    MAX_THEME_SYNC_BYTES,
+    ThemeSyncConflictError,
+    ThemeSyncStore,
+    ThemeSyncValidationError,
+)
 
 log = logging.getLogger("relay-machines.hub")
 mcp, store, health = server.mcp, server.store, server.health
+theme_sync = ThemeSyncStore(store.path.parent)
 
 
 # ---- access control -----------------------------------------------------
@@ -124,6 +132,70 @@ async def machines(request: Request) -> Response:
             "alerts": health.active_alerts(name),
         })
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+def _resolve_caller_device(node: str) -> str:
+    """Read-only lookup of the caller's registered device name, falling back to its tailnet node name."""
+    tail = tailnet.peers()
+    for d in store.list():
+        if d["name"] == node or (t := tailnet.match(d, tail)) and (
+            t["dns_name"].split(".")[0].lower() == node or t["hostname"].lower() == node
+        ):
+            return d["name"]
+    return node
+
+
+def _theme_response_payload(record: dict[str, Any], self_device: str) -> dict[str, Any]:
+    known = sorted({
+        *(d["name"] for d in store.list()),
+        *record.get("devices", {}).keys(),
+        self_device,
+    })
+    return {
+        **record,
+        "self_device": self_device,
+        "known_devices": known,
+    }
+
+
+@mcp.custom_route("/theme", methods=["GET", "PUT"])
+async def theme_route(request: Request) -> Response:
+    self_device = _resolve_caller_device(request.scope["state"]["node"])
+    if request.method == "GET":
+        return JSONResponse(
+            _theme_response_payload(theme_sync.get(), self_device),
+            headers={"Cache-Control": "no-store"},
+        )
+    raw_body = await request.body()
+    if len(raw_body) > MAX_THEME_SYNC_BYTES:
+        return JSONResponse({"error": "theme payload too large"}, 413)
+    try:
+        body = json.loads(raw_body)
+    except ValueError:
+        return JSONResponse({"error": "invalid json"}, 400)
+    if not isinstance(body, dict) or ("state" not in body and "config" not in body):
+        return JSONResponse({"error": "missing state or config field"}, 400)
+    try:
+        if "config" in body:
+            record = theme_sync.update_config(body["config"])
+        if "state" in body:
+            record = theme_sync.put(
+                body["state"],
+                updated_by=self_device,
+                expected_revision=body.get("expectedRevision"),
+            )
+    except ThemeSyncValidationError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
+    except ThemeSyncConflictError as exc:
+        return JSONResponse(
+            _theme_response_payload(exc.current, self_device),
+            409,
+            headers={"Cache-Control": "no-store"},
+        )
+    return JSONResponse(
+        _theme_response_payload(record, self_device),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # ---- dashboard -----------------------------------------------------------

@@ -36,6 +36,7 @@ jobs:
           cp overlay/machines/{machineFeed,relayMachines}.ts apps/desktop/src/ipc/methods/
           cp overlay/machines/machineTray.ts apps/desktop/src/app/
           cp overlay/machines/MachineConnections.tsx apps/web/src/components/settings/
+          cp overlay/machines/{themeSync.ts,ThemeSyncRow.tsx} apps/web/src/components/settings/
           cp overlay/machines/{RelayMachines.tsx,machineAssociations.ts} apps/web/src/components/sidebar/
           cp overlay/relayMac.ts apps/desktop/src/updates/
           git apply overlay/settings.patch

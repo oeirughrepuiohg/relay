@@ -1,98 +1,15 @@
---- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-+++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-@@ -12,4 +12,5 @@
- import { installNotificationBadge } from "./methods/notificationBadge.ts";
- import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
-+import { relayMachines } from "./methods/relayMachines.ts";
- import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
- import {
-@@ -138,4 +139,5 @@
-   yield* ipc.handle(getClientSettings);
-   yield* ipc.handle(setClientSettings);
-+  yield* ipc.handle(relayMachines);
-   yield* ipc.handle(getConnectionCatalog);
-   yield* ipc.handle(getSnapShotState);
---- a/apps/desktop/src/preload.ts
-+++ b/apps/desktop/src/preload.ts
-@@ -108,4 +108,8 @@
- // Toggling this setting relaunches the app; cache per window to avoid repeated sync IPC.
- let cachedLocalEnvironmentEnabled: boolean | undefined;
-+
-+contextBridge.exposeInMainWorld("relayMachines", {
-+  snapshot: () => ipcRenderer.invoke("relay:machines"),
-+});
- 
- contextBridge.exposeInMainWorld("desktopBridge", {
---- a/apps/web/src/components/sidebar/SidebarChrome.tsx
-+++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
-@@ -48,4 +48,5 @@
- import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
- import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
-+import { Investigate, RelayMachines } from "./RelayMachines";
- import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
- import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
-@@ -363,5 +364,7 @@
-       )}
-       <SidebarThreadUndoNotice />
--      <SidebarHostPressureWarning />
-+      <SidebarHostPressureWarning action={(entry) => (
-+        <Investigate machine={entry.label} issue={entry.kinds.join(", ") + " pressure"} environmentId={entry.environmentId} details={entry.kinds} />
-+      )} />
-       <SidebarUpdatePill />
-     </SidebarMenu>
-@@ -378,4 +381,5 @@
-       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
-       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
-+        {isElectron && <RelayMachines />}
-         <SidebarProviderUpdatePill />
-         <SidebarUpdateArchitectureWarning />
---- a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
-+++ b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
-@@ -51,5 +51,7 @@
- const DISMISSALS_KEY = "t3code:host-pressure-dismissals";
- 
--export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
-+type PressureAction = { action?: ((entry: Strained) => React.ReactNode) | undefined };
-+
-+export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning({ action }: PressureAction) {
-   const m = useMessages();
-   const dismissLabelId = useId();
-@@ -104,5 +106,5 @@
-         <PopoverPopup side="top" align="end" padding="compact" width="md">
-           {only === null ? (
--            <MachinesDetails strained={strained} />
-+            <MachinesDetails strained={strained} action={action} />
-           ) : (
-             <>
-@@ -113,4 +115,5 @@
-               />
-               <AgentList environmentId={only.environmentId} pressure={only.pressure} />
-+              {action?.(only)}
-             </>
-           )}
-@@ -171,5 +174,5 @@
- 
- /** Each problem is explained once; each machine then lists its own problems and agents. */
--function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) {
-+function MachinesDetails(props: PressureAction & { readonly strained: ReadonlyArray<Strained> }) {
-   const m = useMessages();
-   const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
-@@ -195,4 +198,5 @@
-           ) : null}
-           <AgentList environmentId={entry.environmentId} pressure={entry.pressure} />
-+          {props.action?.(entry)}
-         </section>
-       ))}
+diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopApp.ts
+index 7a5699a0..9e54447a 100644
 --- a/apps/desktop/src/app/DesktopApp.ts
 +++ b/apps/desktop/src/app/DesktopApp.ts
-@@ -16,4 +16,6 @@
+@@ -16,4 +16,6 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
  import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
  import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 +import { existsSync } from "node:fs";
 +import { startMachineTray } from "./machineTray.ts";
  import * as DesktopAppActivation from "./DesktopAppActivation.ts";
  import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
-@@ -480,4 +482,10 @@
+@@ -480,4 +482,10 @@ const startup = Effect.gen(function* () {
    // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.
    yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
 +  const icon = environment.resolveResourcePathCandidates("icon.png").find(path => existsSync(path));
@@ -103,51 +20,143 @@
 +  }
    yield* bootstrap(backendStarted).pipe(
      Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
+diff --git a/apps/desktop/src/app/DesktopLifecycle.ts b/apps/desktop/src/app/DesktopLifecycle.ts
+index c82952f9..e4971d39 100644
 --- a/apps/desktop/src/app/DesktopLifecycle.ts
 +++ b/apps/desktop/src/app/DesktopLifecycle.ts
-@@ -20,4 +20,5 @@
+@@ -20,4 +20,5 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
  import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
  import * as ElectronTheme from "../electron/ElectronTheme.ts";
 +import { hasMachineTray } from "./machineTray.ts";
  import * as ElectronWindow from "../electron/ElectronWindow.ts";
  import * as DesktopState from "./DesktopState.ts";
-@@ -324,5 +325,5 @@
+@@ -324,5 +325,5 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
            const app = yield* ElectronApp.ElectronApp;
            const state = yield* DesktopState.DesktopState;
 -          if (environment.platform !== "darwin" && !(yield* Ref.get(state.quitting))) {
 +          if (environment.platform !== "darwin" && !hasMachineTray() && !(yield* Ref.get(state.quitting))) {
              yield* app.quit;
            }
+diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+index dc80c7f9..31f92d7e 100644
+--- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
++++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+@@ -12,4 +12,5 @@ import * as DesktopIpc from "./DesktopIpc.ts";
+ import { installNotificationBadge } from "./methods/notificationBadge.ts";
+ import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
++import { relayMachines, relayThemePull, relayThemePush } from "./methods/relayMachines.ts";
+ import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
+ import {
+@@ -138,4 +139,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+   yield* ipc.handle(getClientSettings);
+   yield* ipc.handle(setClientSettings);
++  yield* ipc.handle(relayMachines);
++  yield* ipc.handle(relayThemePull);
++  yield* ipc.handle(relayThemePush);
+   yield* ipc.handle(getConnectionCatalog);
+   yield* ipc.handle(getSnapShotState);
+diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
+index 81262526..cf3c89ce 100644
+--- a/apps/desktop/src/preload.ts
++++ b/apps/desktop/src/preload.ts
+@@ -109,4 +109,10 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
+ let cachedLocalEnvironmentEnabled: boolean | undefined;
+ 
++contextBridge.exposeInMainWorld("relayMachines", {
++  snapshot: () => ipcRenderer.invoke("relay:machines"),
++  themePull: () => ipcRenderer.invoke("relay:theme-pull"),
++  themePush: (payload: string) => ipcRenderer.invoke("relay:theme-push", payload),
++});
++
+ contextBridge.exposeInMainWorld("desktopBridge", {
+   connectConfig: __T3CODE_BUILD_CONNECT_CONFIG__,
+diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
+index 974704d8..3006c46e 100644
+--- a/apps/web/src/appInit.tsx
++++ b/apps/web/src/appInit.tsx
+@@ -41,4 +41,5 @@ import {
+ } from "./composerDraftStore";
+ import { environmentCatalog } from "./connection/catalog";
++import { startRelayThemeSync } from "./components/settings/themeSync";
+ import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
+ import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
+@@ -326,4 +327,5 @@ export function startAppServices(): AppRouter {
+   startBrowserChromeThemeSync(router);
+   startDefaultThemeAdoption();
++  if (isElectron) startRelayThemeSync();
+   startModelPreferencesMigration();
+   startFollowingWorkspaceDefaults();
+diff --git a/apps/web/src/components/settings/AppearanceSettingsPanel.tsx b/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
+index 76633d97..8cd09b54 100644
+--- a/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
++++ b/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
+@@ -40,4 +40,5 @@ import { TypographySection } from "./TypographySettings";
+ import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
+ import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
++import { ThemeSyncRow } from "./ThemeSyncRow";
+ 
+ const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
+@@ -176,4 +177,6 @@ export function AppearanceSettingsPanel() {
+       </SettingsSection>
+ 
++      <ThemeSyncRow />
++
+       <SettingsSection id="appearance-interface" title={gt`Interface`}>
+         <SettingsRow
+diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
+index f6772c84..893db32b 100644
 --- a/apps/web/src/components/settings/ConnectionsSettings.tsx
 +++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
-@@ -154,3 +154,4 @@
+@@ -154,4 +154,5 @@ import {
    SavedBackendListRow,
  } from "./SavedEnvironmentRows";
 +import { MachineConnections } from "./MachineConnections";
  import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
-@@ -1628,5 +1629,5 @@
+ 
+@@ -1628,5 +1629,5 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
        <SettingsSection
          {...searchableSetting("remote-environments")}
 -        title={gt`Environments`}
 +        title={gt`Machines`}
          titleAction={
            roomForMap ? (
-@@ -1667,4 +1668,5 @@
+@@ -1667,4 +1668,5 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
          }
        >
 +        {desktopBridge && <MachineConnections setEnabled={handleSetSavedBackendEnabled} />}
          {environmentsView === "map" ? (
            <EnvironmentsMap
+diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
+index a00f440c..0935b162 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -121,5 +121,5 @@
+@@ -121,5 +121,5 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
    "/settings/source-control": msg("Source control & issues"),
    "/settings/worktrees": msg("Worktrees"),
 -  "/settings/connections": msg("Environments"),
 +  "/settings/connections": msg("Machines"),
    "/settings/access": msg("Sharing & access"),
    "/settings/secrets": msg("Secrets"),
-@@ -1776,7 +1776,7 @@
+@@ -378,4 +378,18 @@ const SETTINGS_SEARCH_ITEMS = [
+     targetId: "appearance",
+   },
++  {
++    id: "theme-sync",
++    title: msg("Sync theme across machines"),
++    to: "/settings/appearance",
++    searchTerms: [msg("theme sync machines appearance color scheme custom themes relay global")],
++    desktopOnly: true,
++  },
++  {
++    id: "theme-sync-device",
++    title: msg("Sync on this device"),
++    to: "/settings/appearance",
++    searchTerms: [msg("theme sync per device machine local exclude pause")],
++    desktopOnly: true,
++  },
+   {
+     // Prefixed because the slider control already owns the `appearance-contrast` id.
+@@ -1776,7 +1790,7 @@ const SETTINGS_SEARCH_ITEMS = [
    {
      id: "remote-environments",
 -    title: msg("Environments"),
@@ -157,3 +166,67 @@
 +    searchTerms: [msg("environments health machines add pair backend host code ssh config agent tunnel saved t3 connect")],
    },
    {
+diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
+index 8999090d..b7fb65fc 100644
+--- a/apps/web/src/components/sidebar/SidebarChrome.tsx
++++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
+@@ -48,4 +48,5 @@ import { IssueGlyph } from "../issue/issuePresentation";
+ import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
+ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
++import { Investigate, RelayMachines } from "./RelayMachines";
+ import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
+ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
+@@ -363,5 +364,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+       )}
+       <SidebarThreadUndoNotice />
+-      <SidebarHostPressureWarning />
++      <SidebarHostPressureWarning action={(entry) => (
++        <Investigate machine={entry.label} issue={entry.kinds.join(", ") + " pressure"} environmentId={entry.environmentId} details={entry.kinds} />
++      )} />
+       <SidebarUpdatePill />
+     </SidebarMenu>
+@@ -378,4 +381,5 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
+       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
++        {isElectron && <RelayMachines />}
+         <SidebarProviderUpdatePill />
+         <SidebarUpdateArchitectureWarning />
+diff --git a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
+index c69f49a7..2722ea89 100644
+--- a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
++++ b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
+@@ -51,5 +51,7 @@ type Strained = {
+ const DISMISSALS_KEY = "t3code:host-pressure-dismissals";
+ 
+-export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
++type PressureAction = { action?: ((entry: Strained) => React.ReactNode) | undefined };
++
++export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning({ action }: PressureAction) {
+   const m = useMessages();
+   const dismissLabelId = useId();
+@@ -104,5 +106,5 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
+         <PopoverPopup side="top" align="end" padding="compact" width="md">
+           {only === null ? (
+-            <MachinesDetails strained={strained} />
++            <MachinesDetails strained={strained} action={action} />
+           ) : (
+             <>
+@@ -113,4 +115,5 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
+               />
+               <AgentList environmentId={only.environmentId} pressure={only.pressure} />
++              {action?.(only)}
+             </>
+           )}
+@@ -171,5 +174,5 @@ function KindExplanations(props: {
+ 
+ /** Each problem is explained once; each machine then lists its own problems and agents. */
+-function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) {
++function MachinesDetails(props: PressureAction & { readonly strained: ReadonlyArray<Strained> }) {
+   const m = useMessages();
+   const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
+@@ -195,4 +198,5 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> })
+           ) : null}
+           <AgentList environmentId={entry.environmentId} pressure={entry.pressure} />
++          {props.action?.(entry)}
+         </section>
+       ))}

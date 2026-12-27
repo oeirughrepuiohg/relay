@@ -65,7 +65,11 @@ export type Machine = {
 };
 declare global {
   interface Window {
-    relayMachines?: { snapshot: () => Promise<string> };
+    relayMachines?: {
+      snapshot: () => Promise<string>;
+      themePull?: () => Promise<string>;
+      themePush?: (payload: string) => Promise<string>;
+    };
   }
 }
 
