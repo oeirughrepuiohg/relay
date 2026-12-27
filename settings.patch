@@ -1271,7 +1271,7 @@ index 6aa1af8..4845d4e 100644
 +  expect.soft(screen.container.textContent).not.toContain("Update track");
    expect.soft(screen.container.textContent).not.toContain("still runs Stable");
 diff --git a/apps/web/src/components/settings/AccessClientsSettings.tsx b/apps/web/src/components/settings/AccessClientsSettings.tsx
-index a924fd5..93f7845 100644
+index a924fd5..e53f309 100644
 --- a/apps/web/src/components/settings/AccessClientsSettings.tsx
 +++ b/apps/web/src/components/settings/AccessClientsSettings.tsx
 @@ -1,5 +1,4 @@
@@ -1571,7 +1571,7 @@ index a924fd5..93f7845 100644
 +              sharing={currentId ? props.machineSharing(currentId) : undefined}
                onClose={() => setOpenKey(null)}
              />
-@@ -288,111 +275,4 @@ export function AccessClientsSettings(props: {
+@@ -288,115 +275,8 @@ export function AccessClientsSettings(props: {
  }
  
 -function ClientsTable(props: {
@@ -1683,6 +1683,11 @@ index a924fd5..93f7845 100644
 -
  function ClientName({ row }: { readonly row: AccessClientRow }) {
    const Icon = row.kind === "link" ? LinkIcon : CLIENT_ICONS[row.deviceType];
+   return (
+-    <span className="flex min-w-0 items-center gap-2.5">
++    <span className="flex min-w-0 grow items-center gap-2.5">
+       {row.machine === null ? (
+         <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
 @@ -421,6 +301,6 @@ function ClientName({ row }: { readonly row: AccessClientRow }) {
              className={
                row.detailTone === "warning"
