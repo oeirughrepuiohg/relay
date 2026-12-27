@@ -23,7 +23,11 @@ export const readMachineSnapshot = (): Promise<MachineSnapshot> => machineSnapsh
  */
 export function summarizeMachineHealth(snapshot: MachineSnapshot): MachineHealth | null {
   if (snapshot === null) return null;
-  const machines = snapshot === "offline" ? [] : snapshot;
+  const rawMachines = snapshot === "offline" ? [] : snapshot;
+  const hasHub = rawMachines.some((machine) => machine.source === "hub");
+  const machines = hasHub
+    ? rawMachines.filter((machine) => machine.source !== "tailscale")
+    : rawMachines;
   const alerts = machines
     .flatMap((machine) => machine.alerts.map((alert) => ({ name: machine.name, ...alert })))
     .sort((a, b) => Number(b.level === "critical") - Number(a.level === "critical"));

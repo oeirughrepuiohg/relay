@@ -492,6 +492,30 @@ describe("summarizeMachineHealth", () => {
     const summarized = summarizeMachineHealth(withTwoAlerts);
     expect(summarized?.summary).toBe("1/2 online · 2 alerts");
     expect(summarized?.alerts.map((a) => a.level)).toEqual(["critical", "warning"]);
+
+    const hubWithExtraTailscale: Machine[] = [
+      ...onlineOnly,
+      {
+        id: "ts-router",
+        name: "gl-a1300",
+        hostname: "GL-A1300",
+        dns: "gl-a1300.tail.example",
+        ssh: { host: "gl-a1300.tail.example", username: null, port: null },
+        source: "tailscale",
+        os: "linux",
+        online: true,
+        last_report: null,
+        load: null,
+        ram: null,
+        available: null,
+        disk: null,
+        alerts: [],
+      },
+    ];
+    expect(summarizeMachineHealth(hubWithExtraTailscale)).toEqual({
+      summary: "2/3 online",
+      alerts: [],
+    });
   });
 });
 

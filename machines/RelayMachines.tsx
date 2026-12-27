@@ -45,7 +45,7 @@ import {
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
-import { associateMachines, type Associations } from "./machineAssociations";
+import { associateMachines, monitorOnly, type Associations } from "./machineAssociations";
 
 type Alert = { key: string; level: string; message: string; since: number };
 export type Machine = {
@@ -548,8 +548,16 @@ export function RelayMachines() {
     );
   if (!fleet) return <InvestigateDialogHost />;
 
-  const ranked = fleet.toSorted((a, b) => urgency(b) - urgency(a));
-  const alerts = fleet.reduce((n, d) => n + d.alerts.length, 0);
+  const visibleFleet = rows
+    .filter(
+      ({ device, saved, choice }) =>
+        device.source !== "tailscale" || saved !== undefined || choice === monitorOnly,
+    )
+    .map(({ device }) => device);
+  if (visibleFleet.length === 0) return <InvestigateDialogHost />;
+
+  const ranked = visibleFleet.toSorted((a, b) => urgency(b) - urgency(a));
+  const alerts = visibleFleet.reduce((n, d) => n + d.alerts.length, 0);
   const visibleAlerts = ranked
     .flatMap((machine) =>
       machine.alerts
@@ -596,7 +604,7 @@ export function RelayMachines() {
             <ServerIcon className="size-3.5" />
             Machines
             <span className="ms-auto text-muted-foreground">
-              {fleet.filter((d) => d.online).length}/{fleet.length} online
+              {visibleFleet.filter((d) => d.online).length}/{visibleFleet.length} online
             </span>
             {alerts > 0 && (
               <span className="flex items-center gap-1 text-warning-foreground">

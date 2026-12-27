@@ -4,10 +4,11 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { RelayMachines } from "./RelayMachines";
 
-const { start, navigate, refreshProviders } = vi.hoisted(() => ({
+const { start, navigate, refreshProviders, environmentsRef } = vi.hoisted(() => ({
   start: vi.fn(async (_: unknown) => ({ _tag: "Success" })),
   navigate: vi.fn(),
   refreshProviders: vi.fn(async () => ({ _tag: "Success" })),
+  environmentsRef: { current: [] as unknown[] },
 }));
 vi.mock("~/hooks/useScratchProject", () => ({
   useScratchProject: () => ({
@@ -15,7 +16,9 @@ vi.mock("~/hooks/useScratchProject", () => ({
     openScratchProject: async () => ({ id: "scratch" }),
   }),
 }));
-vi.mock("~/state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
+vi.mock("~/state/environments", () => ({
+  useEnvironments: () => ({ environments: environmentsRef.current, isReady: true }),
+}));
 vi.mock("~/state/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("~/state/server")>();
   const { Atom } = await import("effect/reactivity");
@@ -54,10 +57,15 @@ vi.mock("~/state/server", async (importOriginal) => {
     },
   };
 });
-vi.mock("~/state/threads", () => ({
-  threadEnvironment: { startTurn: {} },
-  environmentThreadShells: {},
-}));
+vi.mock("~/state/threads", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    threadEnvironment: { startTurn: {} },
+    environmentThreadShells: {
+      environmentThreadsAtom: () => Atom.make([]),
+    },
+  };
+});
 vi.mock("~/state/use-orchestration-command", () => ({ useOrchestrationCommand: () => start }));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => refreshProviders }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -140,7 +148,20 @@ it("dismisses sidebar notifications, lets the user pick an investigation model, 
   }
 });
 
-it("renders hubless Tailscale-discovered machines cleanly without 'No report'", async () => {
+it("hides unadded Tailscale peers while rendering added or monitored Tailscale machines cleanly", async () => {
+  localStorage.setItem(
+    "relay:machine-associations:v1",
+    JSON.stringify({ "ts-linux": "monitor-only" }),
+  );
+  environmentsRef.current = [
+    {
+      environmentId: "local",
+      label: "Desk-Mac",
+      serverConfig: { hostname: "desk-mac.tail.example" },
+      connection: { phase: "connected" },
+      entry: { target: { _tag: "PrimaryConnectionTarget" }, enabled: true, profile: { _tag: "None" } },
+    },
+  ];
   window.relayMachines = {
     snapshot: async () =>
       JSON.stringify([
@@ -178,6 +199,40 @@ it("renders hubless Tailscale-discovered machines cleanly without 'No report'", 
           disk: null,
           alerts: [],
         },
+        {
+          id: "ts-router",
+          name: "gl-a1300",
+          hostname: "GL-A1300",
+          dns: "gl-a1300.tail.example",
+          ssh: { host: "gl-a1300.tail.example", username: null, port: null },
+          ips: ["192.0.2.3"],
+          source: "tailscale",
+          os: "linux",
+          online: true,
+          last_report: null,
+          load: null,
+          ram: null,
+          available: null,
+          disk: null,
+          alerts: [],
+        },
+        {
+          id: "ts-stale",
+          name: "localhost-0",
+          hostname: "localhost",
+          dns: "localhost-0.tail.example",
+          ssh: { host: "localhost-0.tail.example", username: null, port: null },
+          ips: ["192.0.2.4"],
+          source: "tailscale",
+          os: "linux",
+          online: false,
+          last_report: "72d ago",
+          load: null,
+          ram: null,
+          available: null,
+          disk: null,
+          alerts: [],
+        },
       ]),
   };
   try {
@@ -187,8 +242,12 @@ it("renders hubless Tailscale-discovered machines cleanly without 'No report'", 
     await expect.element(page.getByText(/macOS/)).toBeVisible();
     await expect.element(page.getByText(/· Tailscale/)).toBeVisible();
     await expect.element(page.getByText(/· Last seen 3h ago/)).toBeVisible();
+    expect(page.getByText("gl-a1300").query()).toBeNull();
+    expect(page.getByText("localhost-0").query()).toBeNull();
     expect(page.getByText(/No report/).query()).toBeNull();
   } finally {
+    environmentsRef.current = [];
+    localStorage.removeItem("relay:machine-associations:v1");
     delete window.relayMachines;
   }
 });
