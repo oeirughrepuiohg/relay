@@ -17,19 +17,24 @@ These rules cover this server only. An agent with shell access can run the `peek
 
 ## Full access
 
-Set `RELAY_COMPUTER_ACCESS` to `full` in the server's environment variables to stop the cards. Agents can then use every app that isn't off limits, and take over the screen, without asking. This also allows other agents, such as Codex. One thread at a time and Stop still apply. Remove the variable to be asked again. Either change reaches new threads only.
+Choose **Full access** in **Settings → Tools → Computer use** to stop the cards. Agents can then use every app that isn't off limits, and take over the screen, without asking. This also allows other agents, such as Codex. One thread at a time and Stop still apply. Changes reach new threads only.
 
 ## Set up
 
-Needs macOS 15 or later and Node 22 or later.
+In Relay, follow [Computer use](../README.md#computer-use). The switch manages an MCP server named `relay-computer` for all projects. A project with its own server of that name keeps using its own, whatever the switch says.
 
-1. Install the Peekaboo app and its command-line tool, 4.11.1 or later.
-2. Open Peekaboo and grant Screen Recording, Accessibility and Event Synthesizing in its **Permissions…** window.
-3. In **Settings → Tools**, add an MCP server:
-   - Command: the full path to `node`
-   - Argument: the full path to `server.mjs`
-   - `RELAY_PEEKABOO`: the full path to the `peekaboo` command, unless it is on the `PATH`
-4. Start a new Claude thread.
+In T3 Code, or to run it from this folder, install Peekaboo the same way. Then add an MCP server in **Settings → Tools**, which needs Node 22 or later:
+
+- Command: the full path to `node`
+- Argument: the full path to `server.mjs`
+- `RELAY_COMPUTER_ACCESS`: `full` for full access; leave it out to be asked
+- `RELAY_PEEKABOO`: the full path to the `peekaboo` command, if it isn't in one of the usual folders
+
+## In the app
+
+- `computerUse.ts` runs in the desktop app. It writes the script the MCP server entry starts, and reports Peekaboo's state.
+- `ComputerUseSection.tsx` is the Settings section.
+- `../computer-use.patch` connects both to T3 Code.
 
 ## Limits
 
@@ -42,3 +47,5 @@ Needs macOS 15 or later and Node 22 or later.
 ```sh
 node --test computer-use/server.test.mjs
 ```
+
+`computerUse.test.ts` and `ComputerUseSection.browser.test.tsx` run in a prepared T3 Code checkout, next to the files they test.

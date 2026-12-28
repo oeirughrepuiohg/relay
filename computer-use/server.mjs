@@ -5,13 +5,22 @@
 // other clients are refused.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
 const HOME = os.homedir();
 const SUPPORT = path.join(HOME, "Library/Application Support");
-const PEEKABOO = process.env.RELAY_PEEKABOO ?? "peekaboo";
+// Relay starts this with its own Electron binary. An app opened from here must not inherit that.
+delete process.env.ELECTRON_RUN_AS_NODE;
+// An app started from the Dock has a short PATH, so the usual folders are looked at too.
+const PEEKABOO =
+  process.env.RELAY_PEEKABOO ??
+  ["/opt/homebrew/bin", "/usr/local/bin", path.join(HOME, ".local/bin")]
+    .map((folder) => path.join(folder, "peekaboo"))
+    .find((file) => existsSync(file)) ??
+  "peekaboo";
 const LSAPPINFO = process.env.RELAY_LSAPPINFO ?? "/usr/bin/lsappinfo";
 const SOCKET = process.env.RELAY_PEEKABOO_SOCKET ?? path.join(SUPPORT, "Peekaboo/bridge.sock");
 const LOCK = process.env.RELAY_COMPUTER_LOCK ?? path.join(SUPPORT, "Relay/computer-use.lock");
@@ -759,6 +768,34 @@ function handle(message) {
     default:
       if (id !== undefined) send({ id, error: { code: -32601, message: "Method not found" } });
   }
+}
+
+/** What Relay's settings show. Peekaboo.app holds the macOS permissions, so it must be the one to answer. */
+async function helperStatus() {
+  const args = ["permissions", "status", "--json", "--bridge-socket", SOCKET];
+  let reply;
+  try {
+    reply = JSON.parse(await run(PEEKABOO, args));
+  } catch (error) {
+    if (error.code === "ENOENT") return { state: "missing", part: "command" };
+    return { state: "closed" };
+  }
+  if (!reply.success || reply.data?.source !== "bridge") {
+    const app = (
+      process.env.RELAY_PEEKABOO_APP?.split(":") ?? [
+        "/Applications/Peekaboo.app",
+        `${HOME}/Applications/Peekaboo.app`,
+      ]
+    ).find((file) => existsSync(file));
+    return app === undefined ? { state: "missing", part: "app" } : { state: "closed", app };
+  }
+  const missing = reply.data.permissions.filter((p) => !p.isGranted).map((p) => p.name);
+  return missing.length > 0 ? { state: "permissions", missing } : { state: "ready" };
+}
+
+if (process.argv.includes("--status")) {
+  process.stdout.write(`${JSON.stringify(await helperStatus())}\n`);
+  process.exit(0);
 }
 
 let closing = false;

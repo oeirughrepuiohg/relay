@@ -79,6 +79,7 @@ declare global {
       hubInstallReporter?: (url: string) => Promise<string>;
       hubUninstallReporter?: () => Promise<string>;
       hubUpdate?: (payload?: string) => Promise<string>;
+      computerUse?: (action: "status" | "open") => Promise<string>;
       cloudAgents?: (action: "status" | "on" | "off" | "allow" | "move") => Promise<string>;
     };
   }

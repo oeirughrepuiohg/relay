@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -14,7 +14,9 @@ const at = (name) => args[args.indexOf(name) + 1];
 const PNG = Buffer.alloc(24); PNG.writeUInt32BE(200, 16); PNG.writeUInt32BE(100, 20);
 const out = (value) => console.log(JSON.stringify(value));
 fs.appendFileSync(dir + "/log", JSON.stringify(args) + "\\n");
-if (args[0] === "app") {
+if (args[0] === "permissions") {
+  out(JSON.parse(fs.readFileSync(dir + "/permissions.json", "utf8")));
+} else if (args[0] === "app") {
   out({ success: true, data: { apps: JSON.parse(fs.readFileSync(dir + "/apps.json", "utf8")) } });
 } else if (args[0] === "window") {
   const shown = !fs.existsSync(dir + "/hidden") && { window_id: 7, window_title: "Main", is_on_screen: true };
@@ -401,4 +403,46 @@ test("Stop ends a run of actions and an open card", { skip }, async (t) => {
   other.write({ method: "notifications/cancelled", params: { requestId: asking.id } });
   assert.equal((await asking).result.isError, true);
   assert.equal(other.notices.at(-1).method, "notifications/cancelled");
+});
+
+test("--status says what Peekaboo still needs", { skip }, async (t) => {
+  const dir = await fixture(t);
+  const status = (env = {}) =>
+    JSON.parse(
+      execFileSync(process.execPath, [path.join(import.meta.dirname, "server.mjs"), "--status"], {
+        env: {
+          ...process.env,
+          RELAY_PEEKABOO: path.join(dir, "peekaboo"),
+          RELAY_PEEKABOO_APP: dir,
+          ...env,
+        },
+      }),
+    );
+  const answer = (reply) => fs.writeFile(path.join(dir, "permissions.json"), JSON.stringify(reply));
+  const granted = (isGranted, source = "bridge") => ({
+    success: true,
+    data: {
+      source,
+      permissions: [
+        { name: "Accessibility", isGranted: true },
+        { name: "Screen Recording", isGranted },
+      ],
+    },
+  });
+  await answer(granted(true));
+  assert.deepEqual(status(), { state: "ready" });
+  await answer(granted(false));
+  assert.deepEqual(status(), { state: "permissions", missing: ["Screen Recording"] });
+  // The command answers for itself when the app is closed; those permissions don't count.
+  await answer(granted(true, "local"));
+  assert.deepEqual(status(), { state: "closed", app: dir });
+  await answer({ success: false });
+  assert.deepEqual(status({ RELAY_PEEKABOO_APP: `${dir}/none` }), {
+    state: "missing",
+    part: "app",
+  });
+  assert.deepEqual(status({ RELAY_PEEKABOO: `${dir}/none` }), {
+    state: "missing",
+    part: "command",
+  });
 });

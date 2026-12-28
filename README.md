@@ -22,6 +22,8 @@ Unofficial desktop fork of [T3 Code](https://github.com/pingdotgg/t3code). Indep
 
 ![The Cloud apps switch turned on, with the address apps connect to](docs/cloud-apps.png)
 
+**Let agents use Mac apps.** Claude can see, click and type in native apps, asking first or with full access. See [Computer use](#computer-use).
+
 Also:
 
 - Themes and light/dark mode can sync across machines through the [optional hub](#optional-hub-service).
@@ -63,6 +65,19 @@ When Tailscale is running, Relay discovers computers and servers on your tailnet
 ### Optional hub service
 
 Machines works without a server. For alerts while your desktops are closed, health readings, theme sync or an MCP machine registry, open **Settings → Machines → Set up hub** in Relay to scan your tailnet, connect to an existing hub, or host one on any always-on macOS, Linux, or Windows computer. See the [Relay Machines hub guide](machines/service/README.md) for standalone CLI and Docker setup.
+
+## Computer use
+
+Agents can use Mac apps in the background, or take over the screen for apps that need it. [Peekaboo](https://github.com/openclaw/Peekaboo) does the seeing and clicking. Needs macOS 15 or later.
+
+1. From [Peekaboo's releases](https://github.com/openclaw/Peekaboo/releases/latest), install the app in Applications and put the `peekaboo` command in `/usr/local/bin`, `/opt/homebrew/bin` or `~/.local/bin`. Both must be 4.11.1 or later.
+2. Open Peekaboo and allow Screen Recording, Accessibility and Event Synthesizing in its **Permissions…** window.
+3. Turn on **Computer use** in **Settings → Tools**, and choose the access:
+   - **Ask first:** Claude asks before it uses each app, and again before it takes over the screen. Other agents can't use apps.
+   - **Full access:** any agent can use apps and the screen without asking.
+4. Start a new thread.
+
+Terminals, code editors, browsers, password managers, Finder, System Settings and Relay stay off limits either way. Those limits don't bind an agent with shell access, which can run `peekaboo` itself, so quit Peekaboo when you don't need it. [More about the rules and limits](computer-use/README.md).
 
 ## Cloud apps
 

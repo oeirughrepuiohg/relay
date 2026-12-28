@@ -28,7 +28,7 @@ for directory in ("apps/server/src/config.ts", "apps/web/src", "apps/desktop/src
                       .replace('author: "T3 Tools"', 'author: "Relay contributors"')
                       .replace(
                           '  "!apps/desktop/prod-resources/apple-speech",\n  "!apps/desktop/prod-resources/apple-speech/**/*",',
-                          '  "!apps/desktop/prod-resources/apple-speech",\n  "!apps/desktop/prod-resources/apple-speech/**/*",\n  "!apps/desktop/resources/relay-hub",\n  "!apps/desktop/resources/relay-hub/**/*",\n  "!apps/desktop/prod-resources/relay-hub",\n  "!apps/desktop/prod-resources/relay-hub/**/*",',
+                          '  "!apps/desktop/prod-resources/apple-speech",\n  "!apps/desktop/prod-resources/apple-speech/**/*",\n  "!apps/desktop/resources/relay-hub",\n  "!apps/desktop/resources/relay-hub/**/*",\n  "!apps/desktop/prod-resources/relay-hub",\n  "!apps/desktop/prod-resources/relay-hub/**/*",\n  "!apps/desktop/resources/computer-use",\n  "!apps/desktop/resources/computer-use/**/*",\n  "!apps/desktop/prod-resources/computer-use",\n  "!apps/desktop/prod-resources/computer-use/**/*",',
                       )
                       .replace(
                           'export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 90;',
@@ -36,7 +36,7 @@ for directory in ("apps/server/src/config.ts", "apps/web/src", "apps/desktop/src
                       )
                       .replace(
                           '  {\n    from: "apps/desktop/prod-resources/resource-monitor",\n    to: "resource-monitor",\n  },\n] as const;',
-                          '  {\n    from: "apps/desktop/prod-resources/resource-monitor",\n    to: "resource-monitor",\n  },\n  {\n    from: "apps/desktop/prod-resources/relay-hub",\n    to: "relay-hub",\n  },\n] as const;',
+                          '  {\n    from: "apps/desktop/prod-resources/resource-monitor",\n    to: "resource-monitor",\n  },\n  {\n    from: "apps/desktop/prod-resources/relay-hub",\n    to: "relay-hub",\n  },\n  {\n    from: "apps/desktop/prod-resources/computer-use",\n    to: "computer-use",\n  },\n] as const;',
                       ))
         if result != s:
             p.write_text(result)
@@ -55,6 +55,7 @@ for needle in (
     '/usr/share/metainfo/io.github.oeirughrepuiohg.relay.metainfo.xml',
     'export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 120;',
     'from: "apps/desktop/prod-resources/relay-hub"',
+    'from: "apps/desktop/prod-resources/computer-use"',
 ):
     if needle not in build_script:
         raise SystemExit(f"Missing Relay packaging branding: {needle}")
