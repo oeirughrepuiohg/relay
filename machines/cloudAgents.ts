@@ -66,6 +66,9 @@ const TAILSCALE_BINARIES: readonly string[] =
         "/usr/bin/tailscale",
       ];
 
+/** Without a terminal, the Mac app's binary opens the app instead of running the command. */
+const TAILSCALE_ENV = { ...process.env, TAILSCALE_BE_CLI: "1" };
+
 class TailscaleMissing extends Error {}
 
 function runBinary(
@@ -75,6 +78,7 @@ function runBinary(
 ): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, [...args], {
+      env: TAILSCALE_ENV,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -140,7 +144,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, stop);
 
 export function openSupervised(command: string, args: readonly string[]): Funnel {
   const child = spawn(process.execPath, ["-e", SUPERVISOR, "--", command, ...args], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    env: { ...TAILSCALE_ENV, ELECTRON_RUN_AS_NODE: "1" },
     windowsHide: true,
     stdio: ["pipe", "pipe", "pipe"],
   });
