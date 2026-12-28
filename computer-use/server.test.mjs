@@ -11,6 +11,7 @@ const FAKE = `#!${process.execPath}
 const fs = require("fs"), path = require("path");
 const dir = path.dirname(__filename), args = process.argv.slice(2);
 const at = (name) => args[args.indexOf(name) + 1];
+const PNG = Buffer.alloc(24); PNG.writeUInt32BE(200, 16); PNG.writeUInt32BE(100, 20);
 const out = (value) => console.log(JSON.stringify(value));
 fs.appendFileSync(dir + "/log", JSON.stringify(args) + "\\n");
 if (args[0] === "app") {
@@ -21,12 +22,12 @@ if (args[0] === "app") {
 } else if (args[0] === "see" && fs.existsSync(dir + "/split") && !args.includes("--tree") && !args.includes("--no-elements")) {
   out({ success: false, error: { message: "Inconsistent title." } });
 } else if (args[0] === "see" && args.includes("--no-elements")) {
-  fs.writeFileSync(at("--path"), "png");
+  fs.writeFileSync(at("--path"), PNG);
   out({ success: true, data: { snapshot_id: "picture" } });
 } else if (args[0] === "see") {
   const n = fs.existsSync(dir + "/n") ? Number(fs.readFileSync(dir + "/n")) + 1 : 1;
   fs.writeFileSync(dir + "/n", String(n));
-  if (args.includes("--path")) fs.writeFileSync(at("--path"), "png");
+  if (args.includes("--path")) fs.writeFileSync(at("--path"), PNG);
   const el = (i, label, role = "button") => ({ id: "elem_" + (i + n), label, role, is_actionable: true });
   out({ success: true, data: { snapshot_id: "s" + n, window_title: "Main", ui_elements: [
     el(1, "One"), el(2, "Two"), el(3, "Twin"), el(4, "Twin"), el(5, "Slow"), el(6, "Bad"), el(7, "Note", "textField")] } });
@@ -46,7 +47,7 @@ async function fixture(t, apps = [CALCULATOR]) {
   await fs.writeFile(path.join(dir, "peekaboo"), FAKE, { mode: 0o755 });
   await fs.writeFile(
     path.join(dir, "lsappinfo"),
-    `#!/bin/sh\necho '"LSBundlePath"="/System/Applications/Calculator.app"'\n`,
+    `#!/bin/sh\n[ "$1" = front ] || echo '"LSBundlePath"="/System/Applications/Calculator.app"'\n`,
     { mode: 0o755 },
   );
   await fs.writeFile(path.join(dir, "apps.json"), JSON.stringify(apps));
@@ -208,6 +209,12 @@ test("a browser is recognised by what it opens, whatever its identifier", { skip
   assert.equal(cards.length, 0);
 });
 
+test("tells the client its saved tool list may be old", async (t) => {
+  const { notices, write } = await connect(t, await fixture(t));
+  write({ method: "notifications/initialized" });
+  await until(() => notices.some(({ method }) => method === "notifications/tools/list_changed"));
+});
+
 test("refuses clients whose approvals may be automatic", async (t) => {
   const dir = await fixture(t);
   for (const options of [{ name: "codex-mcp-client" }, { capabilities: {} }]) {
@@ -272,6 +279,63 @@ test("looks at the visible window, in two parts when Peekaboo refuses one", { sk
   assert.equal((await acted(dir))[0][4], "s1");
   const looks = (await log(dir)).filter(([name]) => name === "see");
   assert.ok(looks.every((args) => args[2] === "7"));
+});
+
+test("taking over the screen needs its own approval", { skip }, async (t) => {
+  const dir = await fixture(t);
+  const { call, cards } = await connect(t, dir, {
+    answer: (card) => (/take over your screen/.test(card) ? "decline" : "accept"),
+  });
+  await call("computer_open", open);
+  const act = (action, foreground) =>
+    call("computer_act", { app: "Calculator", actions: [action], foreground });
+  assert.match((await act({ do: "click", at: "5,5" })).text, /at needs foreground/);
+  assert.match((await act({ do: "type", text: "x" })).text, /type needs foreground/);
+  assert.equal(cards.length, 1);
+  assert.match((await act({ do: "click", at: "5,5" }, true)).text, /did not allow taking over/);
+  assert.equal(cards.length, 2);
+  assert.equal((await acted(dir)).length, 0);
+});
+
+test("clicks a point inside the last picture once allowed", { skip }, async (t) => {
+  const dir = await fixture(t);
+  const { call, cards } = await connect(t, dir);
+  assert.match((await call("computer_open", open)).text, /picture is 200 by 100/);
+  const click = (at) =>
+    call("computer_act", { app: "Calculator", foreground: true, actions: [{ do: "click", at }] });
+  for (const at of ["200,5", "5,100", "-1,5", "5", "5,5 --global"]) {
+    assert.equal((await click(at)).error, true, at);
+  }
+  assert.equal((await acted(dir)).length, 0);
+  assert.equal((await click("199,99")).error, false);
+  const [move, args] = await acted(dir);
+  assert.deepEqual(move.slice(0, 3), ["move", "--at", "195,97"]);
+  assert.deepEqual(args.slice(0, 6), [
+    "click",
+    "--at",
+    "199,99",
+    "--window-id",
+    "7",
+    "--foreground",
+  ]);
+  assert.equal(cards.length, 2);
+});
+
+test("full access asks nothing, for any client, but keeps apps off limits", { skip }, async (t) => {
+  const dir = await fixture(t, [
+    CALCULATOR,
+    { name: "Terminal", bundle_id: "com.apple.Terminal", pid: 2 },
+  ]);
+  const { call, cards } = await connect(t, dir, {
+    name: "codex-mcp-client",
+    capabilities: {},
+    env: { RELAY_COMPUTER_ACCESS: "full" },
+  });
+  assert.equal((await call("computer_open", open)).error, false);
+  const click = { app: "Calculator", foreground: true, actions: [{ do: "click", at: "50,50" }] };
+  assert.equal((await call("computer_act", click)).error, false);
+  assert.match((await call("computer_open", { app: "Terminal", reason: "x" })).text, /off limits/);
+  assert.equal(cards.length, 0);
 });
 
 test("reports what was done when the window then goes away", { skip }, async (t) => {
