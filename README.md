@@ -16,6 +16,7 @@ Unofficial desktop fork of [T3 Code](https://github.com/pingdotgg/t3code). Indep
 - Check machine status from the menu bar or system tray, and open alerts directly into a troubleshooting thread.
 - Let Claude and other cloud agents see and message your sessions, [without a T3 account](#cloud-apps).
 - Sync themes and light/dark mode across machines via the [optional hub](#optional-hub-service).
+- Claude no longer waits on a stuck MCP tool or a long subagent: after two minutes it moves to the background and Claude carries on. Set `CLAUDE_AUTO_BACKGROUND_TASKS` to `0` in Claude's provider environment variables to turn this off.
 - Automatic telemetry and crash reporting to T3 are disabled.
 
 ## Downloads

@@ -1523,3 +1523,68 @@ index 58a4b760..9229e123 100644
            {props.triggerSuffix}
            {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
              <Badge variant="outline" size="sm">
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
+index 99175054..6180835b 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
+@@ -2001,6 +2001,9 @@ export const makeClaudeQueryRunner = (
+         ...sdkOptions,
+         ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
+         env: {
++          // SDK sessions otherwise block on a hung MCP call until it ends. This moves one still
++          // running after two minutes to the background, and subagents too. Explicit values win.
++          CLAUDE_AUTO_BACKGROUND_TASKS: "1",
+           ...(sdkOptions.env ?? hostEnvironment),
+           // The CLI would re-run a failed request by itself, then run the resume prompt as a second turn.
+           ...(input.resume && !endsOnFailedRequest
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts
+index c2d0f993..e90bcad9 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts
+@@ -544,7 +544,7 @@ function fakeClaudeCli(script: string): string {
+   return cli;
+ }
+ 
+-const openFakeCli = (cli: string) =>
++const openFakeCli = (cli: string, env?: NodeJS.ProcessEnv) =>
+   Effect.gen(function* () {
+     const runner = yield* ClaudeAgentSdkQueryRunner;
+     return yield* runner.open({
+@@ -556,6 +556,7 @@ const openFakeCli = (cli: string) =>
+         tools: [],
+         permissionMode: "default",
+         pathToClaudeCodeExecutable: cli,
++        ...(env && { env }),
+       },
+     });
+   });
+@@ -1126,6 +1127,29 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
+     }),
+   );
+ 
++  it.effect.each([
++    { name: "by default", env: {}, expected: "1" },
++    { name: "unless turned off", env: { CLAUDE_AUTO_BACKGROUND_TASKS: "0" }, expected: "0" },
++  ])("moves long MCP calls to the background $name", ({ env, expected }) =>
++    Effect.gen(function* () {
++      const cli = fakeClaudeCli(
++        'printf %s "$CLAUDE_AUTO_BACKGROUND_TASKS" > "$(dirname "$0")/value"\ncat > /dev/null',
++      );
++      const dir = NodePath.dirname(cli);
++      const fifo = NodePath.join(dir, "value");
++      NodeChildProcess.execFileSync("mkfifo", [fifo]);
++      yield* Effect.addFinalizer(() =>
++        Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
++      );
++      const value = NodeFS.promises.readFile(fifo, "utf8");
++      const session = yield* openFakeCli(cli, { PATH: process.env.PATH, ...env }).pipe(
++        Effect.provide(realQueryRunner),
++      );
++      assert.equal(yield* Effect.promise(() => value), expected);
++      yield* session.close;
++    }),
++  );
++
+   it.effect("marks the CLI's jobs with its thread and counts it as an agent until it exits", () => {
+     let runningAgents = 0;
+     let releaseAgent!: () => void;
