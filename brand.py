@@ -75,6 +75,13 @@ for dmg_bg in Path("apps/desktop/resources/dmg").glob("dmg-background-*.svg"):
         raise SystemExit(f"Failed to brand DMG background: {dmg_bg}")
     dmg_bg.write_text(branded_svg)
 
+# The Intel Mac app runs under Rosetta on the Apple Silicon runner and can need more than two minutes.
+cache_script = Path("scripts/prepare-server-compile-cache.cjs")
+cache_text = cache_script.read_text()
+if cache_text.count("timeout: 120000") != 1:
+    raise SystemExit("Missing server compile cache timeout")
+cache_script.write_text(cache_text.replace("timeout: 120000", "timeout: 300000"))
+
 metadata = Path("apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml")
 metadata_text = (metadata.read_text()
                  .replace("com.t3tools.t3code", "io.github.oeirughrepuiohg.relay")
