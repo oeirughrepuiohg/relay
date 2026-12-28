@@ -82,7 +82,7 @@ declare global {
       hubInstallReporter?: (url: string) => Promise<string>;
       hubUninstallReporter?: () => Promise<string>;
       hubUpdate?: (payload?: string) => Promise<string>;
-      cloudAgents?: (action: "status" | "on" | "off") => Promise<string>;
+      cloudAgents?: (action: "status" | "on" | "off" | "allow") => Promise<string>;
     };
   }
 }

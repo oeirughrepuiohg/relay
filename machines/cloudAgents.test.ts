@@ -186,10 +186,14 @@ type Routes = Record<number, { target: string; funnel: boolean }>;
 /** Keeps routes the way `tailscale serve status --json` reports them. */
 function fakeTailscale(
   initial: Routes = {},
-  options: { allowed?: boolean; running?: boolean } = {},
+  options: { allowed?: boolean; running?: boolean; operator?: boolean } = {},
 ) {
   const routes: Routes = { ...initial };
-  const node = { allowed: options.allowed ?? true, running: options.running ?? true };
+  const node = {
+    allowed: options.allowed ?? true,
+    running: options.running ?? true,
+    operator: options.operator ?? true,
+  };
   const commands: string[] = [];
   const run: RunTailscale = async (args) => {
     if (args[0] === "status") {
@@ -220,6 +224,13 @@ function fakeTailscale(
       };
     }
     commands.push(args.join(" "));
+    if (!node.operator) {
+      return {
+        code: 1,
+        output:
+          "error: Access denied: serve config denied\n\nUse 'sudo tailscale funnel'.\nTo not require root, use 'sudo tailscale set --operator=$USER' once.\n",
+      };
+    }
     const port = Number(/--https=(\d+)/.exec(args.join(" "))![1]);
     if (args.at(-1) === "off") delete routes[port];
     else if (!node.allowed) {
@@ -246,9 +257,10 @@ describe("cloud agents", () => {
   });
   afterEach(() => rm(dir, { recursive: true, force: true }));
 
-  const make = (run: RunTailscale) =>
+  const make = (run: RunTailscale, permit = async () => {}) =>
     makeCloudAgents(async () => 3773, {
       run,
+      permit,
       configPath,
       start: async () => {
         const port = nextPort++;
@@ -305,6 +317,18 @@ describe("cloud agents", () => {
     });
     tailscale.node.allowed = true;
     expect(await agents.status()).toMatchObject({ state: "on" });
+  });
+
+  it("asks for permission on Linux, and asks again if the prompt is dismissed", async () => {
+    const tailscale = fakeTailscale({}, { operator: false });
+    let accepts = false;
+    const agents = make(tailscale.run, async () => {
+      tailscale.node.operator = accepts;
+    });
+    expect(await agents.turnOn()).toEqual({ state: "needs-permission" });
+    expect(await agents.allow()).toEqual({ state: "needs-permission" });
+    accepts = true;
+    expect(await agents.allow()).toMatchObject({ state: "on" });
   });
 
   it("takes the address down on quit and brings it back on the next start", async () => {

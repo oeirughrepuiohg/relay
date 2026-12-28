@@ -59,7 +59,7 @@ Machines works without a server. For alerts while your desktops are closed, heal
 
 Cloud agents such as Claude can list, read, start and message your sessions. This needs [Tailscale](https://tailscale.com) on the computer running Relay.
 
-1. Turn on **Cloud apps** in **Settings → Machines → Server & Routes**. The first time, a Tailscale admin approves public addresses in the browser.
+1. Turn on **Cloud apps** in **Settings → Machines → Server & Routes**. The first time, a Tailscale admin approves public addresses in the browser, and Linux may ask for your password.
 2. Choose the app and what it may do, then follow the steps to connect it. **Read only** can't change anything. **Supervised** can also message and start sessions, which ask you before risky steps.
 
 Claude Duet works with the connectors in your Claude account. Anthropic doesn't say whether that includes custom ones such as this.

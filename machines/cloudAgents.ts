@@ -1,16 +1,20 @@
 import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { startGateway, type Gateway, type GatewayOptions } from "./cloudAgentGateway.ts";
 
 /** Funnel's allowed ports. Claude documents 443 only, so it goes first. */
 const FUNNEL_PORTS = [443, 8443, 10000] as const;
 const COMMAND_TIMEOUT_MS = 15_000;
+/** Time to type a password into the system prompt. */
+const PERMIT_TIMEOUT_MS = 120_000;
 
 export type CloudAgentsStatus =
   | { readonly state: "off" }
   | { readonly state: "needs-tailscale"; readonly reason: "missing" | "stopped" }
+  /** Linux: only root may change routes until this user is made Tailscale's operator. */
+  | { readonly state: "needs-permission" }
   /** Funnel or HTTPS is off for the tailnet; an admin turns it on at `url`. */
   | { readonly state: "needs-approval"; readonly url: string }
   | { readonly state: "ports-taken" }
@@ -30,6 +34,7 @@ export type RunTailscale = (
 
 export type CloudAgentsDeps = {
   readonly run?: RunTailscale;
+  readonly permit?: () => Promise<void>;
   readonly configPath?: string;
   readonly start?: (options: GatewayOptions) => Promise<Gateway>;
 };
@@ -50,7 +55,8 @@ class TailscaleMissing extends Error {}
 function runBinary(
   binary: string,
   args: readonly string[],
-  until: RegExp | undefined,
+  until?: RegExp,
+  timeoutMs = COMMAND_TIMEOUT_MS,
 ): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, [...args], {
@@ -69,7 +75,7 @@ function runBinary(
       child.kill();
       finish(null);
     };
-    const timer = setTimeout(stop, COMMAND_TIMEOUT_MS);
+    const timer = setTimeout(stop, timeoutMs);
     const read = (chunk: Buffer) => {
       output += chunk.toString("utf8");
       // `tailscale funnel` prints an approval link, then waits for it indefinitely.
@@ -96,6 +102,16 @@ const runTailscale: RunTailscale = async (args, options) => {
     }
   }
   throw new TailscaleMissing();
+};
+
+/** Asks for the password in the desktop's own prompt; a dismissed prompt just leaves it unset. */
+const permitOnLinux = async () => {
+  await runBinary(
+    "pkexec",
+    ["tailscale", "set", `--operator=${userInfo().username}`],
+    undefined,
+    PERMIT_TIMEOUT_MS,
+  );
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -149,6 +165,7 @@ export function makeCloudAgents(
 ) {
   const run = deps.run ?? runTailscale;
   const start = deps.start ?? startGateway;
+  const permit = deps.permit ?? permitOnLinux;
   const configPath = deps.configPath ?? join(homedir(), ".config", "relay", "cloud-agents.json");
   let gateway: { readonly gateway: Gateway; readonly publicHost: string } | null = null;
 
@@ -234,6 +251,7 @@ export function makeCloudAgents(
     if (isOurs(after, route) && after.funneled.has(servePort)) return on;
     const link = /https:\/\/login\.tailscale\.com\/[^\s"'<>]+/.exec(output)?.[0];
     if (link !== undefined) return { state: "needs-approval", url: link };
+    if (/access denied|--operator/i.test(output)) return { state: "needs-permission" };
     return { state: "error", message: "Tailscale did not open the public address." };
   };
 
@@ -275,6 +293,12 @@ export function makeCloudAgents(
         await save(saved);
         return connect(saved);
       }),
+    allow: () =>
+      guarded(async () => {
+        await permit();
+        const saved = await load();
+        return saved.enabled ? connect(saved) : { state: "off" };
+      }),
     turnOff: () =>
       guarded(async () => {
         const saved = await load();
@@ -312,5 +336,6 @@ export async function cloudAgentsAction(action: string): Promise<CloudAgentsStat
   if (instance === null) return { state: "error", message: "Relay is still starting." };
   if (action === "on") return instance.turnOn();
   if (action === "off") return instance.turnOff();
+  if (action === "allow") return instance.allow();
   return instance.status();
 }

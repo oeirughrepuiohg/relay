@@ -12,11 +12,12 @@ import { Switch } from "../ui/switch";
 type Status =
   | { readonly state: "off" }
   | { readonly state: "needs-tailscale"; readonly reason: "missing" | "stopped" }
+  | { readonly state: "needs-permission" }
   | { readonly state: "needs-approval"; readonly url: string }
   | { readonly state: "ports-taken" }
   | { readonly state: "on"; readonly mcpUrl: string; readonly standardPort: boolean }
   | { readonly state: "error"; readonly message: string };
-type Action = "status" | "on" | "off";
+type Action = "status" | "on" | "off" | "allow";
 
 export const hasCloudAgents = () =>
   typeof window !== "undefined" && typeof window.relayMachines?.cloudAgents === "function";
@@ -105,6 +106,19 @@ export function CloudAgentsGate({
               <T>Get Tailscale</T>
             </Button>
           ) : null}
+        </Message>
+      );
+    case "needs-permission":
+      return (
+        <Message
+          title={gt`Let Relay manage Tailscale`}
+          lines={[
+            gt`This computer asks for your password once. After that, your user account can change Tailscale settings without it.`,
+          ]}
+        >
+          <Button disabled={pending} onClick={() => void act("allow")}>
+            {pending ? gt`Waiting for your password…` : gt`Allow`}
+          </Button>
         </Message>
       );
     case "needs-approval":
