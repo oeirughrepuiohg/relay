@@ -75,6 +75,8 @@ Claude Duet can use it too, once it's connected in your Claude account.
 - **Removing an app:** revoke it in **Settings → Sharing & access**. Scheduled tasks it made keep running until you delete them. Turning Cloud apps off closes the address for all apps.
 - **Linux permission:** Relay asks to make your user account Tailscale's operator. That lasts until you undo it with `sudo tailscale set --operator=`, and it lets anything you run change Tailscale settings, including coding agents with full access.
 
+On a computer that runs the T3 Code background service instead of Relay, run `node machines/cloudAgentsService.ts run` (Node 24 or newer) to open the address for as long as it runs, and `node machines/cloudAgentsService.ts code` to get the code an app asks for. Tailscale's port 443 must be free there.
+
 What an app reads goes to its provider.
 
 ## Building from source
