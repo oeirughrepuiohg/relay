@@ -10,6 +10,9 @@ const PUBLIC_PORT = 443;
 const PRIVATE_PORTS = Array.from({ length: 100 }, (_, index) => 8444 + index);
 const REPAIR_INTERVAL_MS = 60_000;
 const COMMAND_TIMEOUT_MS = 15_000;
+const OPEN_TIMEOUT_MS = 15_000;
+const CLOSE_TIMEOUT_MS = 5_000;
+const POLL_MS = 100;
 /** Time to type a password into the system prompt. */
 const PERMIT_TIMEOUT_MS = 120_000;
 
@@ -27,19 +30,26 @@ export type CloudAgentsStatus =
 
 type Saved = {
   readonly enabled: boolean;
-  /** The route Relay last added, so it can recognize and remove only its own. */
-  readonly route: { readonly servePort: number; readonly gatewayPort: number } | null;
   /** Relay's private route the person agreed to move, in case it outlives the restart. */
   readonly moving?: string;
 };
 
 export type RunTailscale = (
   args: readonly string[],
-  options?: { readonly until?: RegExp },
 ) => Promise<{ readonly code: number | null; readonly output: string }>;
+
+/** A running `tailscale funnel`. Tailscale drops its route the moment the command ends. */
+export type Funnel = {
+  readonly output: () => string;
+  readonly running: () => boolean;
+  /** Resolves once the command has ended. */
+  readonly close: () => Promise<void>;
+};
+export type OpenFunnel = (args: readonly string[]) => Funnel;
 
 export type CloudAgentsDeps = {
   readonly run?: RunTailscale;
+  readonly open?: OpenFunnel;
   readonly permit?: () => Promise<void>;
   readonly configPath?: string;
   readonly start?: (options: GatewayOptions) => Promise<Gateway>;
@@ -61,7 +71,6 @@ class TailscaleMissing extends Error {}
 function runBinary(
   binary: string,
   args: readonly string[],
-  until?: RegExp,
   timeoutMs = COMMAND_TIMEOUT_MS,
 ): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve, reject) => {
@@ -84,8 +93,6 @@ function runBinary(
     const timer = setTimeout(stop, timeoutMs);
     const read = (chunk: Buffer) => {
       output += chunk.toString("utf8");
-      // `tailscale funnel` prints an approval link, then waits for it indefinitely.
-      if (until?.test(output)) stop();
     };
     child.stdout.on("data", read);
     child.stderr.on("data", read);
@@ -98,10 +105,14 @@ function runBinary(
   });
 }
 
-const runTailscale: RunTailscale = async (args, options) => {
+let tailscale = "tailscale";
+
+const runTailscale: RunTailscale = async (args) => {
   for (const binary of TAILSCALE_BINARIES) {
     try {
-      return await runBinary(binary, args, options?.until);
+      const result = await runBinary(binary, args);
+      tailscale = binary;
+      return result;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
@@ -110,12 +121,60 @@ const runTailscale: RunTailscale = async (args, options) => {
   throw new TailscaleMissing();
 };
 
+/**
+ * Runs a command until standard input closes. The system closes it however Relay ends, a crash or
+ * a forced quit included, so the public address cannot outlive Relay.
+ */
+export const SUPERVISOR = `
+const [, command, ...args] = process.argv;
+const child = require("node:child_process").spawn(command, args, {
+  stdio: ["ignore", "inherit", "inherit"],
+  windowsHide: true,
+});
+const stop = () => child.kill();
+child.on("error", () => process.exit(127));
+child.on("exit", (code) => process.exit(code ?? 1));
+process.stdin.on("end", stop).on("error", stop).resume();
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, stop);
+`;
+
+export function openSupervised(command: string, args: readonly string[]): Funnel {
+  const child = spawn(process.execPath, ["-e", SUPERVISOR, "--", command, ...args], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let output = "";
+  let running = true;
+  const read = (chunk: Buffer) => {
+    output = (output + chunk.toString("utf8")).slice(-16_384);
+  };
+  child.stdout.on("data", read);
+  child.stderr.on("data", read);
+  child.stdin.on("error", () => undefined);
+  const ended = new Promise<void>((resolve) => {
+    const finish = () => {
+      running = false;
+      resolve();
+    };
+    child.on("error", finish);
+    child.on("close", finish);
+  });
+  return {
+    output: () => output,
+    running: () => running,
+    close: () => {
+      child.stdin.end();
+      return ended;
+    },
+  };
+}
+
 /** Asks for the password in the desktop's own prompt; a dismissed prompt just leaves it unset. */
 const permitOnLinux = async () => {
   await runBinary(
     "pkexec",
     ["tailscale", "set", `--operator=${userInfo().username}`],
-    undefined,
     PERMIT_TIMEOUT_MS,
   );
 };
@@ -165,6 +224,8 @@ export function parseServeConfig(raw: string): ServeConfig {
 
 const loopback = (port: number) => `http://127.0.0.1:${port}`;
 const isDenied = (output: string) => /access denied|--operator/i.test(output);
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const APPROVAL_LINK = /https:\/\/login\.tailscale\.com\/[^\s"'<>]+(?=\s)/;
 const freePrivatePort = (config: ServeConfig) =>
   PRIVATE_PORTS.find((port) => !config.used.has(port)) ?? null;
 
@@ -173,11 +234,15 @@ export function makeCloudAgents(
   deps: CloudAgentsDeps = {},
 ) {
   const run = deps.run ?? runTailscale;
+  const open = deps.open ?? ((args) => openSupervised(tailscale, args));
   const start = deps.start ?? startGateway;
   const permit = deps.permit ?? permitOnLinux;
   const configPath = deps.configPath ?? join(homedir(), ".config", "relay", "cloud-agents.json");
   let gateway: { readonly gateway: Gateway; readonly publicHost: string } | null = null;
 
+  let funnel: Funnel | null = null;
+  /** The gateway port of a route Relay closed but has not yet seen gone. */
+  let closing: number | null = null;
   let stopped = false;
   /** The person tried to turn this on, so the dialog and Settings both show what is in the way. */
   let askedToMove = false;
@@ -185,17 +250,12 @@ export function makeCloudAgents(
   const load = async (): Promise<Saved> => {
     try {
       const saved = record(JSON.parse(await readFile(configPath, "utf8")));
-      const route = record(saved.route);
       return {
         enabled: saved.enabled === true,
-        route:
-          typeof route.servePort === "number" && typeof route.gatewayPort === "number"
-            ? { servePort: route.servePort, gatewayPort: route.gatewayPort }
-            : null,
         ...(typeof saved.moving === "string" ? { moving: saved.moving } : {}),
       };
     } catch {
-      return { enabled: false, route: null };
+      return { enabled: false };
     }
   };
   const save = async (saved: Saved) => {
@@ -208,25 +268,31 @@ export function makeCloudAgents(
     if (code !== 0) throw new Error("Could not read Tailscale's current routes.");
     return parseServeConfig(output);
   };
-  const isOurs = (config: ServeConfig, route: NonNullable<Saved["route"]>) =>
-    config.onlyRoot.get(route.servePort) === loopback(route.gatewayPort);
+  const servesOurs = (config: ServeConfig, gatewayPort: number) =>
+    config.onlyRoot.get(PUBLIC_PORT) === loopback(gatewayPort);
 
   const heldByRelay = async (config: ServeConfig) => {
     const port = await backendPort();
     return port !== null && config.onlyRoot.get(PUBLIC_PORT) === loopback(port);
   };
 
-  const removeRoute = async (route: Saved["route"]) => {
-    if (route === null || !isOurs(await readServe(), route)) return;
-    await run(["funnel", `--https=${route.servePort}`, "--set-path=/", "off"]);
-    if (isOurs(await readServe(), route)) {
-      throw new Error("Tailscale did not remove the public address.");
-    }
-  };
-  const closeGateway = async () => {
-    const open = gateway;
+  /** Closes the gateway first, so nothing answers even if Tailscale is slow to let go. */
+  const takeDown = async () => {
+    const serving = gateway;
+    const route = funnel;
     gateway = null;
-    await open?.gateway.close();
+    funnel = null;
+    if (serving !== null && route !== null) closing = serving.gateway.port;
+    await Promise.all([serving?.gateway.close(), route?.close()]);
+  };
+  const confirmClosed = async () => {
+    if (closing === null) return;
+    const deadline = Date.now() + CLOSE_TIMEOUT_MS;
+    while (servesOurs(await readServe(), closing)) {
+      if (Date.now() > deadline) throw new Error("Tailscale did not remove the public address.");
+      await sleep(POLL_MS);
+    }
+    closing = null;
   };
 
   const connect = async (saved: Saved): Promise<CloudAgentsStatus> => {
@@ -238,44 +304,49 @@ export function makeCloudAgents(
       return { state: "needs-tailscale", reason: "stopped" };
     }
 
-    const servePort = PUBLIC_PORT;
+    await confirmClosed();
     let before = await readServe();
-    if (saved.moving !== undefined && before.onlyRoot.get(servePort) === saved.moving) {
-      const { output } = await run(["serve", `--https=${servePort}`, "--set-path=/", "off"]);
+    if (saved.moving !== undefined && before.onlyRoot.get(PUBLIC_PORT) === saved.moving) {
+      const { output } = await run(["serve", `--https=${PUBLIC_PORT}`, "--set-path=/", "off"]);
       before = await readServe();
-      if (before.used.has(servePort) && isDenied(output)) return { state: "needs-permission" };
+      if (before.used.has(PUBLIC_PORT) && isDenied(output)) return { state: "needs-permission" };
     }
     // Funnel publishes everything on a port, so only ever take it with nothing else on it.
-    if (before.used.has(servePort) && !(saved.route !== null && isOurs(before, saved.route))) {
+    const ours = gateway !== null && servesOurs(before, gateway.gateway.port);
+    if (before.used.has(PUBLIC_PORT) && !ours) {
+      await takeDown();
       if (!(await heldByRelay(before))) return { state: "port-taken", moveTo: null };
       // Left on, the next start would race Relay's private address for the port.
-      await save({ enabled: false, route: null });
+      await save({ enabled: false });
       askedToMove = true;
       return { state: "port-taken", moveTo: freePrivatePort(before) };
     }
 
-    if (gateway?.publicHost !== dnsName) {
-      await closeGateway();
-      gateway = {
-        gateway: await start({ backendPort, publicHost: dnsName }),
-        publicHost: dnsName,
-      };
-    }
-    const route = { servePort, gatewayPort: gateway.gateway.port };
     const on: CloudAgentsStatus = { state: "on", mcpUrl: `https://${dnsName}/mcp` };
-    if (isOurs(before, route) && before.funneled.has(servePort)) return on;
+    const upToDate = gateway?.publicHost === dnsName && funnel?.running() === true;
+    if (ours && upToDate && before.funneled.has(PUBLIC_PORT)) return on;
 
-    // Saved first, so a crash after the command still leaves a route Relay can recognize.
-    await save({ enabled: true, route });
-    const { output } = await run(
-      ["funnel", "--bg", "--yes", `--https=${servePort}`, loopback(route.gatewayPort)],
-      { until: /https:\/\/login\.tailscale\.com\/\S+\s/ },
-    );
-    const after = await readServe();
-    if (isOurs(after, route) && after.funneled.has(servePort)) return on;
-    const link = /https:\/\/login\.tailscale\.com\/[^\s"'<>]+/.exec(output)?.[0];
+    await takeDown();
+    await confirmClosed();
+    await save({ enabled: true });
+    const opened = await start({ backendPort, publicHost: dnsName });
+    gateway = { gateway: opened, publicHost: dnsName };
+    // Without `--bg` the route belongs to this command and is never saved by Tailscale.
+    const route = open(["funnel", "--yes", `--https=${PUBLIC_PORT}`, loopback(opened.port)]);
+    funnel = route;
+    const deadline = Date.now() + OPEN_TIMEOUT_MS;
+    for (;;) {
+      const running = route.running();
+      const now = await readServe();
+      if (running && servesOurs(now, opened.port) && now.funneled.has(PUBLIC_PORT)) return on;
+      // It prints the approval link, then waits for the approval indefinitely.
+      if (!running || APPROVAL_LINK.test(route.output()) || Date.now() > deadline) break;
+      await sleep(POLL_MS);
+    }
+    await takeDown();
+    const link = APPROVAL_LINK.exec(route.output())?.[0];
     if (link !== undefined) return { state: "needs-approval", url: link };
-    if (isDenied(output)) return { state: "needs-permission" };
+    if (isDenied(route.output())) return { state: "needs-permission" };
     return { state: "error", message: "Tailscale did not open the public address." };
   };
 
@@ -304,11 +375,7 @@ export function makeCloudAgents(
         const saved = await load();
         if (stopped) return { state: "off" };
         if (saved.enabled) return connect(saved);
-        // Tailscale could not remove the route when this was turned off; finish that now.
-        if (saved.route !== null) {
-          await removeRoute(saved.route);
-          await save({ enabled: false, route: null });
-        }
+        await confirmClosed();
         if (askedToMove) {
           const config = await readServe();
           if (await heldByRelay(config)) {
@@ -330,7 +397,7 @@ export function makeCloudAgents(
         const port = await backendPort();
         const config = await readServe();
         if (port === null || !(await heldByRelay(config))) return connect(await load());
-        await save({ enabled: true, route: null, moving: loopback(port) });
+        await save({ enabled: true, moving: loopback(port) });
         return { state: "port-taken", moveTo: freePrivatePort(config) };
       }),
     allow: () =>
@@ -342,21 +409,17 @@ export function makeCloudAgents(
     turnOff: () =>
       guarded(async () => {
         askedToMove = false;
-        const saved = await load();
-        await save({ ...saved, enabled: false });
-        await closeGateway();
-        await removeRoute(saved.route);
-        await save({ enabled: false, route: null });
+        await save({ enabled: false });
+        await takeDown();
+        await confirmClosed();
         return { state: "off" };
       }),
-    /** Quit: nothing may stay public that points at a port Relay no longer owns. */
+    /** Quit. If this is cut short, the supervisor still ends the route when Relay's process does. */
     stop: () =>
       exclusive(async () => {
         // A status poll that arrives while Relay quits must not reopen the address.
         stopped = true;
-        if (gateway === null) return;
-        await closeGateway();
-        await removeRoute((await load()).route).catch(() => undefined);
+        await takeDown();
       }),
   };
 }

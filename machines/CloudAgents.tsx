@@ -134,7 +134,8 @@ export function CloudAgentsGate({
         <Message
           title={gt`Let Relay manage Tailscale`}
           lines={[
-            gt`This computer asks for your password once. After that, your user account can change Tailscale settings without it.`,
+            gt`This computer asks for your password once. After that, your user account can change Tailscale settings without it, and so can anything it runs, including coding agents with full access.`,
+            gt`To undo it later, run: sudo tailscale set --operator=`,
           ]}
         >
           <Button disabled={pending} onClick={() => void act("allow")}>

@@ -53,6 +53,8 @@ When Tailscale is running, Relay discovers computers and servers on your tailnet
 
 ### Optional hub service
 
+If a linked computer's address changes, choose **Update link** on its row. It keeps the link and its access instead of making you forget it and link again.
+
 Machines works without a server. For alerts while your desktops are closed, health readings, theme sync or an MCP machine registry, open **Settings → Machines → Set up hub** in Relay to scan your tailnet, connect to an existing hub, or host one on any always-on macOS, Linux, or Windows computer. See the [Relay Machines hub guide](machines/service/README.md) for standalone CLI and Docker setup.
 
 ## Cloud apps
@@ -60,15 +62,17 @@ Machines works without a server. For alerts while your desktops are closed, heal
 Cloud agents such as Claude can list, read, start and message your sessions. This needs [Tailscale](https://tailscale.com) on the computer running Relay.
 
 1. Turn on **Cloud apps** in **Settings → Machines → Server & Routes**. The first time, a Tailscale admin approves public addresses in the browser, and Linux may ask for your password.
-2. Choose the app and what it may do, then follow the steps to connect it. **Read only** can't change anything. **Supervised** can also message and start sessions, which ask you before risky steps.
+2. Choose the app and what it may do, then follow the steps to connect it. **Read only** can't change anything. **Supervised** can also message, start and schedule sessions, which ask you before risky steps.
 
 Claude Duet can use it too, once it's connected in your Claude account.
 
 - **What is public:** only the agent tools and their sign-in, through Tailscale Funnel. The rest of Relay stays private, and every app needs a one-time code from you. The computer's Tailscale name becomes public.
 - **Linked computers:** an app also reaches computers this one is linked to, with no more access than you gave the app or the link. Setup lists them.
-- **When it works:** while Relay is open and the computer is awake. Quitting Relay takes the address down.
+- **When it works:** while Relay is open and the computer is awake. The address belongs to Relay's own process, so it goes away when Relay quits or crashes.
 - **Port 443:** Claude only connects on port 443. If Relay's own Tailscale HTTPS address is there, Relay offers to move it to another port and restart. Devices that use the old address then need the new one. If another program uses the port, Relay leaves it alone and asks you to move it.
-- **Removing an app:** revoke it in **Settings → Sharing & access**. Turning Cloud apps off closes the address for all of them.
+- **App names:** messages an app sends show the name it signed in with. Any app can pick any name, so check the site the sign-in page says it returns to before you enter a code.
+- **Removing an app:** revoke it in **Settings → Sharing & access**. Scheduled tasks it made keep running until you delete them. Turning Cloud apps off closes the address for all apps.
+- **Linux permission:** Relay asks to make your user account Tailscale's operator. That lasts until you undo it with `sudo tailscale set --operator=`, and it lets anything you run change Tailscale settings, including coding agents with full access.
 
 What an app reads goes to its provider.
 

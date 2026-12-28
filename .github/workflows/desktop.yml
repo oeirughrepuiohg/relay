@@ -69,7 +69,7 @@ jobs:
           cp overlay/machines/service/{pyproject.toml,LICENSE,README.md,report.py} apps/desktop/resources/relay-hub/
           cp -r overlay/machines/service/relay_machines apps/desktop/resources/relay-hub/
           rm -rf apps/desktop/resources/relay-hub/relay_machines/__pycache__
-          git apply overlay/settings.patch overlay/cloud-agents.patch
+          git apply overlay/settings.patch overlay/cloud-agents.patch overlay/agents.patch
           python3 overlay/brand.py
           echo "APP_VERSION=$(cat overlay/version)" >> "$GITHUB_ENV"
       - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb

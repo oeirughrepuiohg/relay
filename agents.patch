@@ -1,0 +1,400 @@
+diff --git a/apps/server/src/mcp/McpInvocationContext.test.ts b/apps/server/src/mcp/McpInvocationContext.test.ts
+index 1effeb8b..2e90a9fa 100644
+--- a/apps/server/src/mcp/McpInvocationContext.test.ts
++++ b/apps/server/src/mcp/McpInvocationContext.test.ts
+@@ -4,6 +4,7 @@ import {
+   McpCapabilityUnavailableError,
+   PreviewAutomationUnavailableError,
+ } from "@t3tools/contracts/previewAutomation";
++import { isAppSender } from "@t3tools/contracts/orchestrationV2";
+ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+ import * as Effect from "effect/Effect";
+ 
+@@ -104,3 +105,21 @@ it("acts at an administrator's ceiling for a client approved above it", () => {
+     ).runtimeModeCeiling,
+   ).toBe("auto");
+ });
++
++it("names an outside app as the sender, but not a link that names no thread", () => {
++  const environmentId = EnvironmentId.make("environment-1");
++  const client = { sessionId: "session-1", label: "Claude", access: "approval-required" } as const;
++  const sender = McpInvocationContext.outsideSender({ environmentId, client });
++  expect(sender?.title).toBe("Claude");
++  expect(isAppSender(sender)).toBe(true);
++  expect(
++    McpInvocationContext.outsideSender({ environmentId, client: { ...client, linked: true } }),
++  ).toBeUndefined();
++  const senderThread = { environmentId, threadId: ThreadId.make("thread-1"), title: "Lead" };
++  expect(
++    McpInvocationContext.outsideSender({
++      environmentId,
++      client: { ...client, linked: true, senderThread },
++    }),
++  ).toBe(senderThread);
++});
+diff --git a/apps/server/src/mcp/McpInvocationContext.ts b/apps/server/src/mcp/McpInvocationContext.ts
+index 5f1d49f2..93cee302 100644
+--- a/apps/server/src/mcp/McpInvocationContext.ts
++++ b/apps/server/src/mcp/McpInvocationContext.ts
+@@ -1,8 +1,9 @@
+ import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+-import type {
+-  OrchestrationV2LinkedSender,
+-  OrchestrationV2ThreadReference,
++import {
++  appSender,
++  type OrchestrationV2LinkedSender,
++  type OrchestrationV2ThreadReference,
+ } from "@t3tools/contracts/orchestrationV2";
+ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+ import {
+@@ -193,6 +194,15 @@ export const callerThread = (
+ ): OrchestrationV2ThreadReference | undefined =>
+   scope.thread === undefined ? scope.client?.senderThread : { threadId: scope.thread.threadId };
+ 
++/** Who a caller with no thread here sends as: a linked environment's thread, or the app itself. */
++export const outsideSender = (
++  scope: Pick<McpInvocationScope, "client" | "environmentId">,
++): OrchestrationV2LinkedSender | undefined =>
++  scope.client?.senderThread ??
++  (scope.client === undefined || scope.client.linked === true
++    ? undefined
++    : appSender(scope.environmentId, scope.client.label));
++
+ /**
+  * T3 Code renders `t3-thread://` links as thread chips. Other MCP clients cannot open them, so
+  * they get the hosted link Copy thread copies, which opens the thread in either app or a browser.
+diff --git a/apps/server/src/mcp/OrchestratorMcpService.ts b/apps/server/src/mcp/OrchestratorMcpService.ts
+index 8ee50a4e..deeaac22 100644
+--- a/apps/server/src/mcp/OrchestratorMcpService.ts
++++ b/apps/server/src/mcp/OrchestratorMcpService.ts
+@@ -174,6 +174,7 @@ import {
+   type McpThreadInvocationScope,
+   requireThreadScope,
+   threadLinkFor,
++  outsideSender,
+ } from "./McpInvocationContext.ts";
+ import * as SpawnGroup from "./spawnGroup.ts";
+ import * as Metrics from "../observability/Metrics.ts";
+@@ -4598,6 +4599,7 @@ const make = Effect.gen(function* () {
+         requestKey: key,
+         operation: "thread-send",
+       });
++      const sender = outsideSender(scope);
+       const result = yield* threadManagement
+         .sendToThread({
+           projectId: target.thread.projectId,
+@@ -4608,10 +4610,8 @@ const make = Effect.gen(function* () {
+           }),
+           threadId: input.threadId,
+           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
+-          // A linked environment's agent has no thread here; the link names it.
+-          ...(parent === undefined && scope.client?.senderThread !== undefined
+-            ? { linkedSender: scope.client.senderThread }
+-            : {}),
++          // Neither a linked environment's agent nor an outside app has a thread here.
++          ...(parent === undefined && sender !== undefined ? { linkedSender: sender } : {}),
+           messageId,
+           text: input.message,
+           attachments: [],
+diff --git a/apps/server/src/mcp/toolkits/attachment/handlers.ts b/apps/server/src/mcp/toolkits/attachment/handlers.ts
+index 062ed7eb..95e140f4 100644
+--- a/apps/server/src/mcp/toolkits/attachment/handlers.ts
++++ b/apps/server/src/mcp/toolkits/attachment/handlers.ts
+@@ -142,6 +142,7 @@ export const layer = McpToolAccess.toLayer(
+               projection.thread.id,
+               input,
+             );
++            const sender = McpInvocationContext.outsideSender(scope);
+             const result = yield* sendToThread({
+               retryable: input.clientRequestId !== undefined,
+               projectId: projection.thread.projectId,
+@@ -149,10 +150,8 @@ export const layer = McpToolAccess.toLayer(
+               commandId,
+               messageId,
+               ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+-              // A linked environment's agent has no thread here; the link names it.
+-              ...(caller === undefined && scope.client?.senderThread !== undefined
+-                ? { linkedSender: scope.client.senderThread }
+-                : {}),
++              // Neither a linked environment's agent nor an outside app has a thread here.
++              ...(caller === undefined && sender !== undefined ? { linkedSender: sender } : {}),
+               text: input.message ?? "",
+               attachments,
+               mode: "auto",
+diff --git a/apps/server/src/mcp/toolkits/project/handlers.ts b/apps/server/src/mcp/toolkits/project/handlers.ts
+index 38378dcc..a7241de0 100644
+--- a/apps/server/src/mcp/toolkits/project/handlers.ts
++++ b/apps/server/src/mcp/toolkits/project/handlers.ts
+@@ -680,6 +680,7 @@ const launchesThread = McpToolAccess.startsThreads(
+         });
+       }
+       const launchedFrom = McpInvocationContext.callerThread(scope);
++      const sender = McpInvocationContext.outsideSender(scope);
+       const result = yield* ThreadMessageIntake.launchThread({
+         commandId,
+         threadId,
+@@ -701,10 +702,8 @@ const launchesThread = McpToolAccess.startsThreads(
+               initialMessage: {
+                 messageId,
+                 ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+-                // A linked environment's agent has no thread here; the link names it.
+-                ...(caller === undefined && scope.client?.senderThread !== undefined
+-                  ? { linkedSender: scope.client.senderThread }
+-                  : {}),
++                // Neither a linked environment's agent nor an outside app has a thread here.
++                ...(caller === undefined && sender !== undefined ? { linkedSender: sender } : {}),
+                 text: input.message ?? "",
+                 attachments,
+                 ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
+diff --git a/apps/server/src/orchestration-v2/NotificationMailbox.ts b/apps/server/src/orchestration-v2/NotificationMailbox.ts
+index d6fed27e..dd5f381b 100644
+--- a/apps/server/src/orchestration-v2/NotificationMailbox.ts
++++ b/apps/server/src/orchestration-v2/NotificationMailbox.ts
+@@ -1,6 +1,7 @@
+ import type { MessageId } from "@t3tools/contracts/baseSchemas";
+ import {
+   latestProviderTurnForAttempt,
++  isAppSender,
+   withMessageSenderNote,
+   type OrchestrationV2ConversationMessage,
+   type OrchestrationV2ThreadProjection,
+@@ -41,7 +42,8 @@ function isThreadMessage(message: PromptMessage, opensThread: boolean) {
+     // t3_thread_read returns the stored text without attached composer records.
+     !message.context?.records.length &&
+     message.createdBy === "agent" &&
+-    (message.senderThreadId !== undefined || message.linkedSender !== undefined) &&
++    (message.senderThreadId !== undefined ||
++      (message.linkedSender !== undefined && !isAppSender(message.linkedSender))) &&
+     withMessageSenderNote(message, message.text) !== message.text
+   );
+ }
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index 0bae8326..8a358f0d 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -78,6 +78,7 @@ import {
+   orchestrationV2RunWorkStartedAt,
+   RUN_STOPPED_BY_USER_REASON,
+   WORKSPACE_MISSING_ERROR_CODE,
++  isAppSender,
+ } from "@t3tools/contracts/orchestrationV2";
+ import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
+ import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+@@ -17587,7 +17588,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       }
+       if (targetRunId === undefined) return undefined;
+       const stoppedBy =
+-        command.type !== "message.dispatch"
++        command.type !== "message.dispatch" || isAppSender(command.linkedSender)
+           ? undefined
+           : (command.linkedSender ??
+             (command.senderThreadId === undefined
+diff --git a/apps/server/src/peer/PeerLinks.test.ts b/apps/server/src/peer/PeerLinks.test.ts
+index b3d08396..535f148c 100644
+--- a/apps/server/src/peer/PeerLinks.test.ts
++++ b/apps/server/src/peer/PeerLinks.test.ts
+@@ -287,6 +287,24 @@ it.effect("never sends a link's token to an address that stops answering as that
+   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+ );
+ 
++it.live("says how to fix a Tailscale name this machine cannot look up", () =>
++  Effect.scoped(
++    Effect.gen(function* () {
++      const a = yield* makeA(laptop).pipe(
++        Effect.provideService(PeerNameLookup.Resolver, {
++          concurrent: 1,
++          lookup: () => Promise.reject(Object.assign(new Error("lookup"), { code: "ENOTFOUND" })),
++        }),
++      );
++      const failed = yield* a.links
++        .link({ url: "https://box.tailnet.ts.net", pairingCode: "x", access: "auto" })
++        .pipe(Effect.flip);
++      expect(failed.message).toContain("could not look up box.tailnet.ts.net");
++      expect(failed.message).toContain("tailscale set --accept-dns=true");
++    }),
++  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
++);
++
+ it.effect("lists a peer asleep at every address as unreachable within one probe budget", () =>
+   Effect.scoped(
+     Effect.gen(function* () {
+diff --git a/apps/server/src/peer/PeerLinks.ts b/apps/server/src/peer/PeerLinks.ts
+index 38e4ea28..4aaa1436 100644
+--- a/apps/server/src/peer/PeerLinks.ts
++++ b/apps/server/src/peer/PeerLinks.ts
+@@ -240,6 +240,9 @@ export class LinkedPeerSilent extends PeerLinkError.extend<LinkedPeerSilent>("Li
+ }
+ export const isLinkedPeerSilent = Schema.is(LinkedPeerSilent);
+ 
++/** systemd-resolved can report a missing name as EBUSY. */
++const NAME_LOOKUP_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_NONAME", "EBUSY"]);
++
+ /** Why `origin` did not answer as T3 Code, short enough for a toast. Never echoes a body. */
+ const probeFailure = (
+   origin: string,
+@@ -256,6 +259,12 @@ const probeFailure = (
+   }
+   if (HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError") {
+     const code = connectionCode(error.reason.cause);
++    const { hostname } = new URL(origin);
++    if (code !== undefined && NAME_LOOKUP_CODES.has(code) && isTailnetHost(hostname)) {
++      return unreachable(
++        `The linking machine could not look up ${hostname}. If Tailscale DNS is off there, run "tailscale set --accept-dns=true" on it or add the name to its hosts file. Otherwise, check that the other machine still has that name in Tailscale.`,
++      );
++    }
+     return unreachable(
+       code === undefined ? `${origin} did not answer.` : `${origin} did not answer (${code}).`,
+     );
+diff --git a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
+index 02728e96..e1a4461a 100644
+--- a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
++++ b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
+@@ -15,7 +15,7 @@ import {
+   ThreadId,
+ } from "@t3tools/contracts/baseSchemas";
+ import { ComposerContextId, type ResponseContextRecord } from "@t3tools/contracts/composerContext";
+-import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
++import { appSender, type OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
+ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+ import { type LegendListRef } from "@legendapp/list/react";
+@@ -1796,6 +1796,25 @@ const SENDER_THREAD_ID = ThreadId.make("thread-sender");
+ const AGENT_MESSAGE = "Review finished\n\nThe migration drops the index before backfilling it.";
+ 
+ describe("MessagesTimeline agent messages", () => {
++  it("names the app that sent a message, with no thread to open", async () => {
++    setup();
++    const onOpenThread = vi.fn();
++    await using screen = await renderTimeline(
++      [
++        message(AGENT_MESSAGE, {
++          createdBy: "agent",
++          linkedSender: appSender(ENVIRONMENT_ID, "Claude"),
++        }),
++      ],
++      { onOpenThread },
++    );
++    expect(screen.text()).toContain("Claude");
++    expect(screen.text()).not.toContain("Agent");
++    expect(screen.buttons("Claude")).toHaveLength(0);
++    await click(screen.button(/Review finished/));
++    expect(onOpenThread).not.toHaveBeenCalled();
++  });
++
+   it("folds a message from another agent into a one-line preview", async () => {
+     setup();
+     const onOpenThread = vi.fn();
+diff --git a/apps/web/src/components/chat/QueuedRunsControl.tsx b/apps/web/src/components/chat/QueuedRunsControl.tsx
+index fd1c379b..3f33a4fa 100644
+--- a/apps/web/src/components/chat/QueuedRunsControl.tsx
++++ b/apps/web/src/components/chat/QueuedRunsControl.tsx
+@@ -21,7 +21,7 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
+ import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+ import type { ChatAttachment as ContractChatAttachment } from "@t3tools/contracts/chatAttachment";
+ import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
+-import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
++import { isAppSender, parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
+ import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+ import { Link } from "@tanstack/react-router";
+ import {
+@@ -618,7 +618,8 @@ function QueuedMessage(props: {
+   const scheduledTaskId = presentation?.scheduledTaskId;
+   const sender =
+     attribution === "agent" && props.message ? messageSenderReference(props.message) : null;
+-  const senderRef = sender === null ? null : threadReferenceRef(sender, props.environmentId);
++  const senderRef =
++    sender === null || isAppSender(sender) ? null : threadReferenceRef(sender, props.environmentId);
+   const [expanded, setExpanded] = useState(false);
+   const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
+   const senderTitle = useThreadTitle(senderRef, props.environmentId) || sender?.title?.trim();
+diff --git a/apps/web/src/components/chat/TimelineUserMessageRow.tsx b/apps/web/src/components/chat/TimelineUserMessageRow.tsx
+index d8ccfb30..202663b3 100644
+--- a/apps/web/src/components/chat/TimelineUserMessageRow.tsx
++++ b/apps/web/src/components/chat/TimelineUserMessageRow.tsx
+@@ -13,7 +13,7 @@ import {
+   ThreadId,
+ } from "@t3tools/contracts/baseSchemas";
+ import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+-import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
++import { isAppSender, type OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+ import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
+ import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
+ import {
+@@ -717,7 +717,9 @@ function UserTimelineRow({
+   const coarsePointer = useMediaQuery({ pointer: "coarse" });
+   const sender = messageSenderReference(row.message);
+   const senderRef =
+-    sender === null ? null : threadReferenceRef(sender, ctx.activeThreadEnvironmentId);
++    sender === null || isAppSender(sender)
++      ? null
++      : threadReferenceRef(sender, ctx.activeThreadEnvironmentId);
+   const resources = selectMessageImageResources(row.message.attachments);
+   const previewUrls = useAssetUrls(ctx.activeThreadEnvironmentId, resources);
+   const [projectPreviews] = useState(createMessageAttachmentPreviewProjector);
+diff --git a/packages/contracts/src/orchestrationV2.test.ts b/packages/contracts/src/orchestrationV2.test.ts
+index 9879ea6d..e12531d0 100644
+--- a/packages/contracts/src/orchestrationV2.test.ts
++++ b/packages/contracts/src/orchestrationV2.test.ts
+@@ -29,6 +29,7 @@ import {
+   OrchestrationV2ThreadLaunchWorkspaceStrategy,
+   OrchestrationV2TurnItem,
+   OrchestrationV2TurnItemJson,
++  appSender,
+   withMessageSenderNote,
+ } from "./orchestrationV2.ts";
+ 
+@@ -713,6 +714,15 @@ describe("withMessageSenderNote", () => {
+       "Hi",
+       "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nHi",
+     ],
++    [
++      {
++        createdBy: "agent",
++        creationSource: "mcp",
++        linkedSender: appSender(EnvironmentId.make("e"), "Claude"),
++      },
++      "Hi",
++      "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nHi",
++    ],
+     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
+   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
+     expect(withMessageSenderNote(message, text)).toBe(expected);
+diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
+index 5b1c2cb6..db847c27 100644
+--- a/packages/contracts/src/orchestrationV2.ts
++++ b/packages/contracts/src/orchestrationV2.ts
+@@ -168,6 +168,23 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
+ });
+ export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
+ 
++const APP_SENDER_PREFIX = "relay-app:";
++
++/**
++ * An approved app outside any thread, such as Claude, as the sender of its message. It names the
++ * app and no thread, so check `isAppSender` before opening or replying to one.
++ */
++export const appSender = (
++  environmentId: EnvironmentId,
++  name: string,
++): OrchestrationV2LinkedSender => ({
++  environmentId,
++  threadId: ThreadId.make(`${APP_SENDER_PREFIX}${name}`),
++  title: name,
++});
++export const isAppSender = (sender: { readonly threadId: string } | null | undefined): boolean =>
++  sender?.threadId.startsWith(APP_SENDER_PREFIX) === true;
++
+ /**
+  * A thread that something came from or is about. `environmentId` is absent for a thread in this
+  * environment. `title` is its title then, for a client that cannot read the thread itself.
+@@ -791,7 +808,7 @@ export function withMessageSenderNote(
+ ): string {
+   const agent = message.createdBy === "agent";
+   const note =
+-    agent && message.linkedSender !== undefined
++    agent && message.linkedSender !== undefined && !isAppSender(message.linkedSender)
+       ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.]`
+       : agent && message.senderThreadId !== undefined
+         ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.senderThreadId)} sent this message, not the user.]`

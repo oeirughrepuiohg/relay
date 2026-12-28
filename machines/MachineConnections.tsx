@@ -11,12 +11,14 @@ import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
 import { useAtomValue } from "@effect/atom-react";
 import { delegatableScopes } from "@t3tools/client-runtime/environment-access";
+import { linkBatchFailureLabel, linkWithMintedCode } from "@t3tools/client-runtime/link-batch";
 import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { type AuthPairingCredentialResult } from "@t3tools/contracts/auth";
+import { AuthAccessWriteScope, type AuthPairingCredentialResult } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
+import * as Result from "effect/Result";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ChevronRightIcon,
@@ -42,10 +44,15 @@ import {
   useRelayEnvironmentDiscovery,
   useEnvironments,
 } from "~/state/environments";
-import { peerLinkEnvironment, usePeerLinkHosts } from "~/state/peerLinks";
+import { mintPairingCodeOn } from "~/state/peerPairingCode";
+import { peerLinkEnvironment, useLinkableMachines, usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
-import { usePreparedConnection, useEnvironmentSessionState } from "~/state/session";
+import {
+  usePreparedConnection,
+  useEnvironmentSessionState,
+  useEnvironmentsWithScope,
+} from "~/state/session";
 import { environmentThreadShells } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
@@ -398,6 +405,60 @@ function MachineAgentLinksTab({
   );
 }
 
+/**
+ * Replaces a link that stopped working, such as after the machine's address changed, with one at
+ * the addresses this app reaches it at now. Null when this app cannot get a pairing code there.
+ */
+function useUpdatePeerLink(environmentId: EnvironmentId, link: PeerLinkSummary) {
+  const gt = useGT();
+  const m = useMessages();
+  const machine = useLinkableMachines(environmentId, true).find(
+    (candidate) => candidate.environmentId === link.environmentId,
+  );
+  const writable = useEnvironmentsWithScope(machine ? [machine] : [], AuthAccessWriteScope);
+  const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
+  // The failure cause holds the pairing code; keep it out of the console.
+  const create = useAtomCommand(peerLinkEnvironment.link, {
+    label: "update agent link",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [updating, setUpdating] = useState(false);
+  if (
+    !canLink ||
+    !machine?.connected ||
+    machine.urls.length === 0 ||
+    !writable.has(machine.environmentId)
+  ) {
+    return null;
+  }
+  const update = async () => {
+    setUpdating(true);
+    const outcome = await linkWithMintedCode({
+      machine,
+      access: link.access,
+      mint: mintPairingCodeOn,
+      link: async (input) => {
+        const result = await create({ environmentId, input });
+        return result._tag === "Success"
+          ? Result.succeed(result.value)
+          : Result.fail(squashAtomCommandFailure(result));
+      },
+    });
+    setUpdating(false);
+    toastManager.add(
+      outcome.kind === "linked"
+        ? { type: "success", title: gt`Link to ${{ label: link.label }} updated` }
+        : {
+            type: "error",
+            title: gt`Could not update the link to ${{ label: link.label }}`,
+            description: outcome.detail ?? linkBatchFailureLabel(outcome.failure, m),
+          },
+    );
+  };
+  return { updating, update };
+}
+
 function CompactAgentLinkRow({
   environmentId,
   link,
@@ -413,6 +474,7 @@ function CompactAgentLinkRow({
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
   const status = peerLinkStatusText(health, gt);
+  const updateLink = useUpdatePeerLink(environmentId, link);
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/70 px-3 py-2">
@@ -446,6 +508,16 @@ function CompactAgentLinkRow({
           {link.urls.length > 0 ? ` · ${link.urls.join(", ")}` : ""}
         </p>
       </div>
+      {updateLink !== null && health.kind !== "reachable" ? (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={busy || updateLink.updating}
+          onClick={() => void updateLink.update()}
+        >
+          {updateLink.updating ? gt`Updating…` : gt`Update link`}
+        </Button>
+      ) : null}
       {canUnlink ? (
         <Button size="xs" variant="ghost-destructive" disabled={busy} onClick={() => void forget()}>
           {busy ? gt`Forgetting…` : gt`Forget`}

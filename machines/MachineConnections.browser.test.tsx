@@ -6,6 +6,7 @@ import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 import { MachinesUnifiedView } from "./MachineConnections";
 import { useState } from "react";
 import { useEnvironments } from "~/state/environments";
+import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
@@ -67,14 +68,20 @@ vi.mock("./accessEnvironments", async () => ({
 
 vi.mock("./LinkedEnvironmentsSettings", () => ({
   LinkEnvironmentDialog: ({ trigger }: { trigger: React.ReactNode }) => trigger,
+  peerLinkStatusText: () => "Not answering right now.",
+  useForgetPeerLink: () => ({ busy: false, forget: vi.fn() }),
 }));
 vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: (atom: unknown) => ({ refresh: vi.fn(), data: atom ? { links: [] } : null }),
+  useEnvironmentQuery: (atom: unknown) => ({
+    refresh: vi.fn(),
+    data: atom ? { links: mock.links } : null,
+  }),
 }));
 
 import * as Option from "effect/Option";
 
 const mock = vi.hoisted(() => ({
+  links: [] as unknown[],
   connect: vi.fn(async () => ({ _tag: "Success", value: "new" })),
   local: {
     environmentId: "local",
@@ -137,8 +144,29 @@ vi.mock("~/state/environments", () => ({
 }));
 vi.mock("~/state/peerLinks", () => ({
   usePeerLinkHosts: () => [mock.local, mock.remote],
-  peerLinkEnvironment: { list: () => ({}), link: { permissionAtom: () => Atom.make(true) } },
+  useLinkableMachines: () => [
+    {
+      environmentId: "local",
+      label: "Studio",
+      connected: true,
+      urls: ["https://studio.example.ts.net:8444"],
+    },
+  ],
+  peerLinkEnvironment: {
+    list: () => ({}),
+    link: { permissionAtom: () => Atom.make(true) },
+    unlink: { permissionAtom: () => Atom.make(true) },
+  },
 }));
+vi.mock("~/state/session", async (original) => ({
+  ...(await original<typeof import("~/state/session")>()),
+  useEnvironmentsWithScope: (list: readonly { environmentId: string }[]) =>
+    new Set(list.map((entry) => entry.environmentId)),
+}));
+vi.mock("~/state/peerPairingCode", async () => {
+  const Result = await import("effect/Result");
+  return { mintPairingCodeOn: async () => Result.succeed("CODE") };
+});
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => mock.connect }));
 
 vi.mock("./LinkSeveralEnvironments", () => ({
@@ -195,6 +223,47 @@ it("reviews only new online destinations, then opens peer linking from the chose
     await expect.element(page.getByText("remote to local")).toBeVisible();
   } finally {
     localStorage.removeItem("relay:machine-associations:v1");
+    vi.unstubAllGlobals();
+  }
+});
+
+it("updates a link that stopped answering to the machine's current address", async () => {
+  mock.connect.mockClear();
+  mock.links = [
+    {
+      environmentId: "local",
+      label: "Studio",
+      urls: ["https://studio.example.ts.net"],
+      access: "full-access",
+      expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00Z"),
+      lastError: null,
+      status: "unreachable",
+    },
+  ];
+  vi.stubGlobal("desktopBridge", { getLocalEnvironmentEnabled: () => true });
+  vi.stubGlobal("relayMachines", { snapshot: async () => "[]" });
+  try {
+    await using screen = await render(<Machines setEnabled={vi.fn()} />);
+    await screen.getByRole("button", { name: "Inspect Laptop" }).click();
+    await screen
+      .getByRole("button", { name: /Agent links/ })
+      .last()
+      .click();
+    await screen.getByRole("button", { name: "Update link" }).click();
+    await vi.waitFor(() =>
+      expect(mock.connect).toHaveBeenCalledExactlyOnceWith({
+        environmentId: "remote",
+        input: {
+          url: "https://studio.example.ts.net:8444",
+          expectedEnvironmentId: "local",
+          expectedLabel: "Studio",
+          pairingCode: "CODE",
+          access: "full-access",
+        },
+      }),
+    );
+  } finally {
+    mock.links = [];
     vi.unstubAllGlobals();
   }
 });

@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import {
   createServer,
@@ -10,7 +11,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { startGateway, type Gateway } from "./cloudAgentGateway.ts";
-import { makeCloudAgents, parseServeConfig, type RunTailscale } from "./cloudAgents.ts";
+import {
+  makeCloudAgents,
+  openSupervised,
+  parseServeConfig,
+  SUPERVISOR,
+  type OpenFunnel,
+  type RunTailscale,
+} from "./cloudAgents.ts";
 
 const HOST = "mac.tail1234.ts.net";
 const CALLBACK = "https://claude.ai/api/mcp/auth_callback";
@@ -22,13 +30,26 @@ describe("gateway", () => {
   let backend: Server;
   let gateway: Gateway;
   let seen: Seen[];
+  /** Tokens the backend refuses. */
+  let revoked: Set<string>;
 
   beforeEach(async () => {
     seen = [];
+    revoked = new Set(["Bearer bad"]);
     backend = createServer((request, response) => {
       let body = "";
       request.on("data", (chunk) => (body += chunk));
       request.on("end", () => {
+        const { authorization } = request.headers;
+        if (authorization !== undefined && revoked.has(authorization)) {
+          response.writeHead(401, { "www-authenticate": "Bearer" });
+          return response.end();
+        }
+        // The gateway's own check of a token it has not seen before.
+        if (authorization !== undefined && request.method === "POST" && body === "") {
+          response.writeHead(400);
+          return response.end();
+        }
         seen.push({ method: request.method!, url: request.url!, headers: request.headers, body });
         const json = (status: number, value: unknown) => {
           response.writeHead(status, {
@@ -145,11 +166,54 @@ describe("gateway", () => {
     expect((await call("/mcp", { method: "POST", body, headers })).status).toBe(200);
   });
 
-  it("limits sign-in requests without limiting MCP", async () => {
+  it("gives a made-up token no more room than no token", async () => {
+    const body = "x".repeat(70_000);
+    const send = (token: string) =>
+      call("/mcp", { method: "POST", body, headers: { authorization: `Bearer ${token}` } });
+    expect((await send("bad")).status).toBe(413);
+    expect((await send("t")).status).toBe(200);
+    // Revoked after the gateway saw it work: refused, and small again from then on.
+    revoked.add("Bearer t");
+    expect((await send("t")).status).toBe(401);
+    expect((await send("t")).status).toBe(413);
+  });
+
+  it("limits sign-in per client and per step, without limiting MCP", async () => {
     const path = "/.well-known/oauth-authorization-server";
-    const statuses = await Promise.all(Array.from({ length: 121 }, () => call(path)));
-    expect(statuses.filter(({ status }) => status === 429)).toHaveLength(1);
-    expect((await call("/mcp")).status).toBe(200);
+    const from = (ip: string, to = path) => call(to, { headers: { "x-forwarded-for": ip } });
+    const statuses: number[] = [];
+    for (let sent = 0; sent < 31; sent += 1) statuses.push((await from("203.0.113.1")).status);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(1);
+    expect((await from("203.0.113.2")).status).toBe(200);
+    expect((await from("203.0.113.1", "/.well-known/oauth-protected-resource")).status).toBe(200);
+    expect((await call("/mcp", { headers: { "x-forwarded-for": "203.0.113.1" } })).status).toBe(
+      200,
+    );
+  });
+
+  it("keeps serving signed-in apps while strangers hold unfinished uploads", async () => {
+    const app = { authorization: "Bearer t" };
+    expect((await call("/mcp", { method: "POST", body: "{}", headers: app })).status).toBe(200);
+    let turnedAway = 0;
+    const stalled = Array.from({ length: 150 }, (_, index) => {
+      const request = httpRequest({
+        host: "127.0.0.1",
+        port: gateway.port,
+        path: "/mcp",
+        method: "POST",
+        headers: { host: HOST, "content-length": 100, "x-forwarded-for": `198.51.100.${index}` },
+      });
+      request.on("error", () => undefined);
+      request.on("response", (response) => response.resume());
+      request.on("close", () => (turnedAway += 1));
+      request.write("x");
+      return request;
+    });
+    // All but the 64 that strangers may hold are turned away at once.
+    await expect.poll(() => turnedAway).toBe(86);
+    expect((await call("/mcp", { method: "POST", body: "{}", headers: app })).status).toBe(200);
+    expect((await call("/mcp", { method: "POST", body: "{}" })).status).toBe(429);
+    for (const request of stalled) request.destroy();
   });
 
   it("escapes what the app supplies on the approval page", async () => {
@@ -157,6 +221,7 @@ describe("gateway", () => {
     expect(status).toBe(200);
     expect(body).not.toContain("<script>");
     expect(body).not.toContain("<b>Claude</b>");
+    expect(body).toContain("Anyone can pick the name");
     expect(headers["content-security-policy"]).toContain("form-action 'self' https://claude.ai");
   });
 
@@ -182,6 +247,7 @@ describe("gateway", () => {
 });
 
 type Routes = Record<number, { target: string; funnel: boolean }>;
+type FakeTailscale = { readonly run: RunTailscale; readonly open: OpenFunnel };
 
 /** Keeps routes the way `tailscale serve status --json` reports them. */
 function fakeTailscale(
@@ -193,6 +259,7 @@ function fakeTailscale(
     allowed: options.allowed ?? true,
     running: options.running ?? true,
     operator: options.operator ?? true,
+    stuck: false,
   };
   const commands: string[] = [];
   const run: RunTailscale = async (args) => {
@@ -231,17 +298,42 @@ function fakeTailscale(
           "error: Access denied: serve config denied\n\nUse 'sudo tailscale funnel'.\nTo not require root, use 'sudo tailscale set --operator=$USER' once.\n",
       };
     }
-    const port = Number(/--https=(\d+)/.exec(args.join(" "))![1]);
-    if (args.at(-1) === "off") delete routes[port];
-    else if (!node.allowed) {
-      return {
-        code: null,
-        output: "To enable, visit:\n\n  https://login.tailscale.com/f/funnel?node=n1\n",
-      };
-    } else routes[port] = { target: args.at(-1)!, funnel: true };
+    if (args.at(-1) === "off") delete routes[Number(/--https=(\d+)/.exec(args.join(" "))![1])];
     return { code: 0, output: "" };
   };
-  return { run, routes, commands, node };
+  /** Like `tailscale funnel` without `--bg`: the route lasts as long as the command. */
+  const funnels = new Set<() => void>();
+  const open: OpenFunnel = (args) => {
+    commands.push(args.join(" "));
+    const port = Number(/--https=(\d+)/.exec(args.join(" "))![1]);
+    const ends = (output: string) => ({
+      output: () => output,
+      running: () => false,
+      close: async () => {},
+    });
+    if (!node.operator) return ends("error: Access denied: serve config denied\n");
+    if (routes[port] !== undefined) return ends("error: port is already in use\n");
+    let running = true;
+    if (node.allowed) routes[port] = { target: args.at(-1)!, funnel: true };
+    const end = () => {
+      if (running && node.allowed && !node.stuck) delete routes[port];
+      running = false;
+      funnels.delete(end);
+    };
+    funnels.add(end);
+    return {
+      output: () =>
+        node.allowed
+          ? "Press Ctrl+C to exit.\n"
+          : "To enable, visit:\n\n  https://login.tailscale.com/f/funnel?node=n1\n",
+      running: () => running,
+      close: async () => end(),
+    };
+  };
+  const endAll = () => {
+    for (const end of funnels) end();
+  };
+  return { run, open, routes, commands, node, endAll };
 }
 
 describe("cloud agents", () => {
@@ -257,9 +349,10 @@ describe("cloud agents", () => {
   });
   afterEach(() => rm(dir, { recursive: true, force: true }));
 
-  const make = (run: RunTailscale, permit = async () => {}) =>
+  const make = ({ run, open: openFunnel }: FakeTailscale, permit = async () => {}) =>
     makeCloudAgents(async () => 3773, {
       run,
+      open: openFunnel,
       permit,
       configPath,
       start: async () => {
@@ -271,14 +364,14 @@ describe("cloud agents", () => {
 
   it("stays off, and touches nothing, until turned on", async () => {
     const tailscale = fakeTailscale();
-    expect(await make(tailscale.run).status()).toEqual({ state: "off" });
+    expect(await make(tailscale).status()).toEqual({ state: "off" });
     expect(tailscale.commands).toEqual([]);
     expect(open.size).toBe(0);
   });
 
   it("publishes the gateway on 443 and removes it when turned off", async () => {
     const tailscale = fakeTailscale();
-    const agents = make(tailscale.run);
+    const agents = make(tailscale);
     const on = { state: "on", mcpUrl: `https://${HOST}/mcp` };
     expect(await agents.turnOn()).toEqual(on);
     expect(tailscale.routes[443]).toEqual({ target: "http://127.0.0.1:5000", funnel: true });
@@ -293,7 +386,7 @@ describe("cloud agents", () => {
 
   it("never makes another program's port public", async () => {
     const tailscale = fakeTailscale({ 443: privateRoute(9999) });
-    const agents = make(tailscale.run);
+    const agents = make(tailscale);
     expect(await agents.turnOn()).toEqual({ state: "port-taken", moveTo: null });
     expect(await agents.move()).toEqual({ state: "port-taken", moveTo: null });
     expect(tailscale.commands).toEqual([]);
@@ -303,14 +396,14 @@ describe("cloud agents", () => {
 
   it("leaves Relay's private address alone until the person agrees to move it", async () => {
     const tailscale = fakeTailscale({ 443: privateRoute(), 8444: privateRoute(9999) });
-    const agents = make(tailscale.run);
+    const agents = make(tailscale);
     expect(await agents.turnOn()).toEqual({ state: "port-taken", moveTo: 8445 });
     expect(await agents.status()).toEqual({ state: "port-taken", moveTo: 8445 });
     expect(await agents.turnOff()).toEqual({ state: "off" });
     expect(await agents.status()).toEqual({ state: "off" });
     // Declined: a later start that finds the port briefly empty must not take it.
     delete tailscale.routes[443];
-    expect(await make(tailscale.run).status()).toEqual({ state: "off" });
+    expect(await make(tailscale).status()).toEqual({ state: "off" });
     expect(tailscale.commands).toEqual([]);
   });
 
@@ -318,14 +411,14 @@ describe("cloud agents", () => {
     "takes 443 after the move restarts Relay (old route left behind: %s)",
     async (leftBehind) => {
       const tailscale = fakeTailscale({ 443: privateRoute() });
-      const before = make(tailscale.run);
+      const before = make(tailscale);
       await before.turnOn();
       expect(await before.move()).toEqual({ state: "port-taken", moveTo: 8444 });
       expect(tailscale.commands).toEqual([]);
       await before.stop();
       if (!leftBehind) delete tailscale.routes[443];
       tailscale.routes[8444] = privateRoute();
-      expect(await make(tailscale.run).status()).toMatchObject({ state: "on" });
+      expect(await make(tailscale).status()).toMatchObject({ state: "on" });
       expect(tailscale.routes[443]!.funnel).toBe(true);
       expect(tailscale.routes[8444]).toEqual(privateRoute());
       expect(JSON.parse(await readFile(configPath, "utf8")).moving).toBeUndefined();
@@ -334,7 +427,7 @@ describe("cloud agents", () => {
 
   it("continues by itself once an admin allows Funnel or Tailscale connects", async () => {
     const tailscale = fakeTailscale({}, { allowed: false, running: false });
-    const agents = make(tailscale.run);
+    const agents = make(tailscale);
     expect(await agents.turnOn()).toEqual({ state: "needs-tailscale", reason: "stopped" });
     tailscale.node.running = true;
     expect(await agents.status()).toEqual({
@@ -348,7 +441,7 @@ describe("cloud agents", () => {
   it("asks for permission on Linux, and asks again if the prompt is dismissed", async () => {
     const tailscale = fakeTailscale({}, { operator: false });
     let accepts = false;
-    const agents = make(tailscale.run, async () => {
+    const agents = make(tailscale, async () => {
       tailscale.node.operator = accepts;
     });
     expect(await agents.turnOn()).toEqual({ state: "needs-permission" });
@@ -359,37 +452,51 @@ describe("cloud agents", () => {
 
   it("takes the address down on quit and brings it back on the next start", async () => {
     const tailscale = fakeTailscale();
-    const first = make(tailscale.run);
+    const first = make(tailscale);
     await first.turnOn();
     await first.stop();
     expect(tailscale.routes).toEqual({});
     await first.status();
     expect(tailscale.routes).toEqual({});
-    expect(await make(tailscale.run).status()).toMatchObject({ state: "on" });
+    expect(await make(tailscale).status()).toMatchObject({ state: "on" });
     expect(tailscale.routes[443]!.target).toBe("http://127.0.0.1:5001");
   });
 
-  it("replaces its own route after a crash, and leaves a route someone else put there", async () => {
+  it("reopens the address when Tailscale restarts, on a new gateway", async () => {
     const tailscale = fakeTailscale();
-    await make(tailscale.run).turnOn();
-    expect(await make(tailscale.run).status()).toMatchObject({ state: "on" });
+    const agents = make(tailscale);
+    await agents.turnOn();
+    tailscale.endAll();
+    expect(tailscale.routes).toEqual({});
+    expect(await agents.status()).toMatchObject({ state: "on" });
     expect(tailscale.routes[443]!.target).toBe("http://127.0.0.1:5001");
+    expect([...open]).toEqual([5001]);
+  });
 
+  it("leaves a route someone else put on the port", async () => {
+    const tailscale = fakeTailscale();
+    const agents = make(tailscale);
+    await agents.turnOn();
+    tailscale.endAll();
     const theirs = { target: "http://127.0.0.1:9999", funnel: false };
     tailscale.routes[443] = theirs;
-    await make(tailscale.run).turnOff();
+    expect(await agents.status()).toEqual({ state: "port-taken", moveTo: null });
+    expect(open.size).toBe(0);
+    await agents.turnOff();
     expect(tailscale.routes[443]).toEqual(theirs);
     expect(JSON.parse(await readFile(configPath, "utf8")).enabled).toBe(false);
   });
 
-  it("finishes turning off once Tailscale answers again", async () => {
+  it("says off only once Tailscale confirms the address is gone", async () => {
     const tailscale = fakeTailscale();
     let reachable = true;
-    const agents = make((args, options) =>
-      reachable
-        ? tailscale.run(args, options)
-        : Promise.resolve({ code: 1, output: "failed to connect to local Tailscale service" }),
-    );
+    const agents = make({
+      open: tailscale.open,
+      run: (args) =>
+        reachable
+          ? tailscale.run(args)
+          : Promise.resolve({ code: 1, output: "failed to connect to local Tailscale service" }),
+    });
     await agents.turnOn();
     reachable = false;
     expect(await agents.turnOff()).toMatchObject({ state: "error" });
@@ -397,6 +504,17 @@ describe("cloud agents", () => {
     reachable = true;
     expect(await agents.status()).toEqual({ state: "off" });
     expect(tailscale.routes).toEqual({});
+  });
+
+  it("reports a route that Tailscale keeps", { timeout: 15_000 }, async () => {
+    const tailscale = fakeTailscale();
+    const agents = make(tailscale);
+    await agents.turnOn();
+    tailscale.node.stuck = true;
+    expect(await agents.turnOff()).toMatchObject({ state: "error" });
+    expect(open.size).toBe(0);
+    delete tailscale.routes[443];
+    expect(await agents.status()).toEqual({ state: "off" });
   });
 
   it("counts foreground and TCP routes as taken", () => {
@@ -407,5 +525,53 @@ describe("cloud agents", () => {
       }),
     );
     expect([...config.used].sort()).toEqual([443, 8443]);
+  });
+});
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const until = async (check: () => boolean) => {
+  while (!check()) await new Promise((resolve) => setTimeout(resolve, 20));
+};
+const SLEEPER = "console.log(process.pid); setInterval(() => {}, 1000)";
+
+describe("supervised command", () => {
+  it("ends when closed", async () => {
+    const command = openSupervised(process.execPath, ["-e", SLEEPER]);
+    await until(() => command.output().includes("\n"));
+    const pid = Number(command.output());
+    expect(alive(pid)).toBe(true);
+    await command.close();
+    expect([command.running(), alive(pid)]).toEqual([false, false]);
+  });
+
+  it("reports a command that cannot start or ends by itself", async () => {
+    const missing = openSupervised("no-such-command-here", []);
+    await until(() => !missing.running());
+    const brief = openSupervised(process.execPath, ["-e", "console.log('done')"]);
+    await until(() => !brief.running());
+    expect(brief.output()).toContain("done");
+  });
+
+  it("ends when Relay is killed without a chance to clean up", async () => {
+    const relay = spawn(process.execPath, [
+      "-e",
+      `const child = require("node:child_process").spawn(process.execPath,
+        ["-e", ${JSON.stringify(SUPERVISOR)}, "--", process.execPath, "-e", ${JSON.stringify(SLEEPER)}],
+        { stdio: ["pipe", "inherit", "inherit"] });`,
+    ]);
+    let output = "";
+    relay.stdout.on("data", (chunk) => (output += chunk));
+    await until(() => output.includes("\n"));
+    const pid = Number(output);
+    expect(alive(pid)).toBe(true);
+    relay.kill("SIGKILL");
+    await until(() => !alive(pid));
   });
 });
