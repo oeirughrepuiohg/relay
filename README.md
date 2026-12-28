@@ -22,7 +22,9 @@ Unofficial desktop fork of [T3 Code](https://github.com/pingdotgg/t3code). Indep
 
 ![The Cloud apps switch turned on, with the address apps connect to](docs/cloud-apps.png)
 
-**Let agents use Mac apps.** Claude can see, click and type in native apps, asking first or with full access. See [Computer use](#computer-use).
+**Let agents use Mac apps.** Claude can see, click and type in native apps, asking first or with full access, once you turn it on. See [Computer use](#computer-use).
+
+![The Computer use settings: a switch, the access choice and an Install button for Peekaboo](docs/computer-use.png)
 
 Also:
 
