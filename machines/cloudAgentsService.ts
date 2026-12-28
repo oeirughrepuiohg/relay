@@ -21,16 +21,23 @@ const configPath =
   process.env.RELAY_CLOUD_AGENTS_CONFIG ??
   join(homedir(), ".config", "relay", "cloud-agents-service.json");
 
-/** Read each time: the T3 service can restart on another port. */
+/** Read each time: the T3 service can restart on another port or version. */
+const readRuntime = async () => {
+  const path = join(home, "userdata", "server-runtime.json");
+  return JSON.parse(await readFile(path, "utf8"));
+};
 const serverPort = async (): Promise<number | null> => {
   try {
-    const path = join(home, "userdata", "server-runtime.json");
-    const runtime = JSON.parse(await readFile(path, "utf8"));
-    return typeof runtime.port === "number" ? runtime.port : null;
+    const { port } = await readRuntime();
+    return typeof port === "number" ? port : null;
   } catch {
     return null;
   }
 };
+/** The running server's own build: an older `t3` on this computer refuses its database. */
+const serverCommand = async () =>
+  process.env.T3_BIN ??
+  join(home, "runtime", "versions", String((await readRuntime()).serverVersion), "t3");
 
 async function run() {
   const agents = makeCloudAgents(serverPort, { configPath });
@@ -56,10 +63,11 @@ async function code(level: string) {
   if (!LEVELS.includes(level)) throw new Error(`Choose a level: ${LEVELS.join(", ")}`);
   const port = await serverPort();
   if (port === null) throw new Error("T3 Code is not running.");
+  const command = await serverCommand();
   const t3 = async (...args: string[]) =>
     (
       await promisify(execFile)(
-        process.env.T3_BIN ?? join(home, "bin", "t3"),
+        command,
         ["auth", "session", ...args, "--base-dir", home],
         { timeout: 60_000 },
       )
