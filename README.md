@@ -28,6 +28,7 @@ Unofficial desktop fork of [T3 Code](https://github.com/pingdotgg/t3code). Indep
 
 Also:
 
+- The hold-to-quit popup fades in and out, with a progress bar showing how long to hold.
 - Themes and light/dark mode can sync across machines through the [optional hub](#optional-hub-service).
 - Claude no longer waits on a stuck MCP tool or a long subagent. After two minutes it moves to the background and Claude carries on. Set `CLAUDE_AUTO_BACKGROUND_TASKS=0` in Claude’s provider environment variables to turn this off.
 - Nothing is reported to T3: telemetry, analytics, crash reports, connection tracing and agent feedback are off, even when sharing settings with T3 Code. Local diagnostics export and your own OpenTelemetry setup still work.
