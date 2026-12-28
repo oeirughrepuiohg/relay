@@ -1606,15 +1606,20 @@ index 26bff208..d45a979d 100644
  // An auto-repeat keydown or the system key state proves the hold: macOS drops a letter keyUp
  // while Command is down, so a release-based timer would quit anyway. Once held, quitting waits
 diff --git a/apps/web/src/components/QuitHoldOverlay.tsx b/apps/web/src/components/QuitHoldOverlay.tsx
-index 61a04698..8a006b5e 100644
+index 61a04698..821b8949 100644
 --- a/apps/web/src/components/QuitHoldOverlay.tsx
 +++ b/apps/web/src/components/QuitHoldOverlay.tsx
-@@ -1,3 +1,4 @@
+@@ -1,24 +1,41 @@
 +import { QUIT_HOLD_DURATION_MS } from "@t3tools/contracts/ipc";
  import { useGT } from "gt-react";
  import { useSyncExternalStore } from "react";
  
-@@ -7,15 +8,22 @@ const HOLD_HINT_LINGER_MS = 1200;
+-import { isMacPlatform } from "../lib/utils";
++import { cn, isMacPlatform } from "../lib/utils";
+ 
+ const HOLD_HINT_LINGER_MS = 1200;
++// Matches the duration-200 class on the hint.
++const HINT_FADE_MS = 200;
  
  type QuitHintMode = "hold" | "double-click";
  
@@ -1623,6 +1628,7 @@ index 61a04698..8a006b5e 100644
 +interface QuitHint {
 +  readonly mode: QuitHintMode;
 +  readonly held: boolean;
++  readonly leaving: boolean;
 +  /** Counts presses, so each one starts the progress bar from empty. */
 +  readonly press: number;
 +}
@@ -1642,29 +1648,38 @@ index 61a04698..8a006b5e 100644
    for (const listener of listeners) listener();
  }
  
-@@ -26,15 +34,16 @@ function subscribeQuitHint(listener: () => void): () => void {
++function fadeOutQuitHint() {
++  if (!quitHint) return;
++  setQuitHint({ ...quitHint, held: false, leaving: true });
++  hideTimer = window.setTimeout(() => setQuitHint(null), HINT_FADE_MS);
++}
++
+ function subscribeQuitHint(listener: () => void): () => void {
+   listeners.add(listener);
+   if (listeners.size === 1) {
+@@ -26,15 +43,16 @@ function subscribeQuitHint(listener: () => void): () => void {
        window.desktopBridge?.onQuitShortcut((hint) => {
          window.clearTimeout(hideTimer);
          if (hint.state === "down") {
 -          pressedMode = hint.mode;
 -          setVisibleMode(hint.mode);
 +          pressCount += 1;
-+          setQuitHint({ mode: hint.mode, held: true, press: pressCount });
++          setQuitHint({ mode: hint.mode, held: true, leaving: false, press: pressCount });
            return;
          }
 -        if (pressedMode === "double-click") {
 -          setVisibleMode(null);
 +        if (quitHint?.mode !== "hold") {
-+          setQuitHint(null);
++          fadeOutQuitHint();
            return;
          }
 -        hideTimer = window.setTimeout(() => setVisibleMode(null), HOLD_HINT_LINGER_MS);
 +        setQuitHint({ ...quitHint, held: false });
-+        hideTimer = window.setTimeout(() => setQuitHint(null), HOLD_HINT_LINGER_MS);
++        hideTimer = window.setTimeout(fadeOutQuitHint, HOLD_HINT_LINGER_MS);
        }) ?? null;
    }
    return () => {
-@@ -43,20 +52,28 @@ function subscribeQuitHint(listener: () => void): () => void {
+@@ -43,29 +61,51 @@ function subscribeQuitHint(listener: () => void): () => void {
      window.clearTimeout(hideTimer);
      stopBridge?.();
      stopBridge = null;
@@ -1698,7 +1713,13 @@ index 61a04698..8a006b5e 100644
        ? gt`Hold ${{ shortcut }} or press twice to quit`
        : gt`Press ${{ shortcut }} again to quit`;
    return (
-@@ -66,6 +83,17 @@ export function QuitHoldOverlay() {
+     <div
+       role="status"
+-      className="pointer-events-none fixed inset-x-0 top-[22%] z-[150] flex justify-center"
++      className={cn(
++        "pointer-events-none fixed inset-x-0 top-[22%] z-[150] flex justify-center transition-opacity duration-200 starting:opacity-0",
++        hint.leaving && "opacity-0",
++      )}
      >
        <div className="rounded-full bg-foreground/95 px-8 py-4 text-2xl font-bold text-background shadow-xl">
          {message}
