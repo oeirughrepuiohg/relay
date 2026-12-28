@@ -1,0 +1,287 @@
+diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopApp.ts
+index 7a5699a0..f4699299 100644
+--- a/apps/desktop/src/app/DesktopApp.ts
++++ b/apps/desktop/src/app/DesktopApp.ts
+@@ -15,6 +15,7 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
+ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
+ import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
+ import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
++import { startCloudAgents } from "../ipc/methods/cloudAgents.ts";
+ import * as DesktopAppActivation from "./DesktopAppActivation.ts";
+ import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
+ import * as DesktopClerk from "./DesktopClerk.ts";
+@@ -479,6 +480,20 @@ const startup = Effect.gen(function* () {
+   );
+   // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.
+   yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
++  const backendPool = yield* DesktopBackendPool.DesktopBackendPool;
++  const stopCloudAgents = startCloudAgents(() =>
++    Effect.runPromise(
++      Effect.gen(function* () {
++        const config = yield* (yield* backendPool.primary).currentConfig;
++        return Option.isSome(config) && Option.isNone(config.value.preflightFailure)
++          ? Number(config.value.httpBaseUrl.port) || null
++          : null;
++      }),
++    ),
++  );
++  yield* Effect.addFinalizer(() =>
++    Effect.promise(stopCloudAgents).pipe(Effect.timeoutOption("3 seconds")),
++  );
+   yield* bootstrap(backendStarted).pipe(
+     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
+   );
+diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+index f6a76db2..78a045c4 100644
+--- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
++++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+@@ -12,6 +12,7 @@ import * as DesktopIpc from "./DesktopIpc.ts";
+ import { installNotificationBadge } from "./methods/notificationBadge.ts";
+ import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
+ import {
++  relayCloudAgents,
+   relayHubConnect,
+   relayHubControlLocal,
+   relayHubDisconnect,
+@@ -152,6 +153,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+   yield* ipc.handle(getClientSettings);
+   yield* ipc.handle(setClientSettings);
+   yield* ipc.handle(relayMachines);
++  yield* ipc.handle(relayCloudAgents);
+   yield* ipc.handle(relayThemePull);
+   yield* ipc.handle(relayThemePush);
+   yield* ipc.handle(relayHubStatus);
+diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
+index 1685c429..35757917 100644
+--- a/apps/desktop/src/preload.ts
++++ b/apps/desktop/src/preload.ts
+@@ -120,6 +120,7 @@ contextBridge.exposeInMainWorld("relayMachines", {
+   hubControlLocal: (action: string) => ipcRenderer.invoke("relay:hub-control-local", action),
+   hubInstallReporter: (url: string) => ipcRenderer.invoke("relay:hub-install-reporter", url),
+   hubUninstallReporter: () => ipcRenderer.invoke("relay:hub-uninstall-reporter"),
++  cloudAgents: (action: string) => ipcRenderer.invoke("relay:cloud-agents", action),
+   hubUpdate: (payload?: string) => ipcRenderer.invoke("relay:hub-update", payload ?? "{}"),
+ });
+ 
+diff --git a/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx b/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
+index 09eb5442..d1dc88dc 100644
+--- a/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
++++ b/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
+@@ -59,6 +59,12 @@ import { RadioGroup } from "../ui/radio-group";
+ import { Spinner } from "../ui/spinner";
+ import { toastManager } from "../ui/toast";
+ import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
++import {
++  CloudAgentsGate,
++  hasCloudAgents,
++  NonStandardPortNote,
++  useCloudAgents,
++} from "./CloudAgents";
+ import { afterFailedCheck, resolveMcpGate } from "./mcpGate";
+ import { MCP_APPS, type McpApp, mcpHandoffAction, OTHER_MCP_APP_STEPS } from "./mcpApps";
+ import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
+@@ -67,11 +73,16 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
+   const { environment, label } = useAccessEnvironment(requested);
+   const gt = useGT();
+   const title = `${gt`Use T3 Code in another app (MCP)`} · ${label ?? "T3 Code"}`;
++  const primaryEnvironmentId = usePrimaryEnvironmentId();
+   return (
+     <Dialog open onOpenChange={(open) => (open ? undefined : closeUseInAnotherApp())}>
+       <WizardPopup>
+         {environment !== null && hasCloudPublicConfig() ? (
+-          <Wizard key={environment.environmentId} environment={environment} title={title} />
++          <CloudWizard key={environment.environmentId} environment={environment} title={title} />
++        ) : environment !== null &&
++          hasCloudAgents() &&
++          environment.environmentId === primaryEnvironmentId ? (
++          <TailscaleWizard environment={environment} title={title} />
+         ) : (
+           <>
+             <WizardHeader title={title} />
+@@ -80,7 +91,7 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
+                 title={
+                   environment === null
+                     ? gt`Connect to an environment first.`
+-                    : gt`T3 Connect is not available in this build.`
++                    : gt`Open T3 Code on ${{ environment: environment.label }} to connect an app to it.`
+                 }
+               />
+             </WizardPanel>
+@@ -100,25 +111,67 @@ const HOSTED_APPROVAL_STEPS = [STEPS[0], STEPS[2]] as const;
+ type Step = 0 | 1 | 2;
+ type Choice = McpApp | "other";
+ 
++type WizardProps = {
++  readonly environment: EnvironmentPresentation;
++  readonly title: string;
++};
++
++function CloudWizard({ environment, title }: WizardProps) {
++  const gate = useGate(environment);
++  return (
++    <Wizard
++      environment={environment}
++      title={title}
++      mcpUrl={gate.gate.kind === "open" ? gate.gate.mcpUrl : null}
++      gateScreen={<GateScreen environment={environment} gate={gate} />}
++      hostedApproval={environment.serverConfig?.environment.capabilities.mcpHostedApproval === true}
++      levelOrder={DEFAULT_LEVELS}
++    />
++  );
++}
++
++/** Relay has no T3 Connect; this computer's own Tailscale gives it a public address. */
++function TailscaleWizard({ environment, title }: WizardProps) {
++  const cloudAgents = useCloudAgents();
++  const { status } = cloudAgents;
++  return (
++    <Wizard
++      environment={environment}
++      title={title}
++      mcpUrl={status?.state === "on" ? status.mcpUrl : null}
++      gateScreen={<CloudAgentsGate name={environment.label} cloudAgents={cloudAgents} />}
++      hostedApproval={false}
++      levelOrder={SUPERVISED_LEVELS}
++      note={status?.state === "on" && !status.standardPort ? <NonStandardPortNote /> : null}
++    />
++  );
++}
++
+ function Wizard({
+   environment,
+   title,
+-}: {
+-  readonly environment: EnvironmentPresentation;
+-  readonly title: string;
++  mcpUrl,
++  gateScreen,
++  hostedApproval,
++  levelOrder,
++  note,
++}: WizardProps & {
++  /** Null until the environment has a public address; `gateScreen` shows instead. */
++  readonly mcpUrl: string | null;
++  readonly gateScreen: ReactNode;
++  /** The level is picked on the sign-in page, so the wizard neither asks for it nor needs a code. */
++  readonly hostedApproval: boolean;
++  readonly levelOrder: readonly AuthMcpClientAccess[];
++  readonly note?: ReactNode;
+ }) {
+   const gt = useGT();
+   const m = useMessages();
+-  const gate = useGate(environment);
+   const levels = useGrantableLevels(environment);
+   const [step, setStep] = useState<Step>(0);
+   const [choice, setChoice] = useState<Choice | null>(null);
+   const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
+-  const access = picked ?? DEFAULT_LEVELS.find((level) => levels.get(level) === undefined) ?? null;
+-  const open = gate.gate.kind === "open";
+-  // The level is picked on the sign-in page, so the wizard neither asks for it nor needs a code.
+-  const hostedApproval =
+-    environment.serverConfig?.environment.capabilities.mcpHostedApproval === true;
++  const access = picked ?? levelOrder.find((level) => levels.get(level) === undefined) ?? null;
++  const open = mcpUrl !== null;
+   const steps = hostedApproval ? HOSTED_APPROVAL_STEPS : STEPS;
+   const shownStep = hostedApproval && step === 2 ? 1 : step;
+   const next = () => setStep(step === 0 ? (hostedApproval ? 2 : 1) : 2);
+@@ -139,8 +192,8 @@ function Wizard({
+         ) : null}
+       </WizardHeader>
+       <WizardPanel>
+-        {gate.gate.kind !== "open" ? (
+-          <GateScreen environment={environment} gate={gate} />
++        {mcpUrl === null ? (
++          gateScreen
+         ) : step === 0 ? (
+           <AppStep choice={choice} onChoose={setChoice} />
+         ) : step === 1 ? (
+@@ -167,12 +220,15 @@ function Wizard({
+             </RadioGroup>
+           </section>
+         ) : choice !== null && (hostedApproval || access !== null) ? (
+-          <ConnectStep
+-            environment={environment}
+-            mcpUrl={gate.gate.mcpUrl}
+-            choice={choice}
+-            access={hostedApproval ? null : access}
+-          />
++          <div className="space-y-4">
++            <ConnectStep
++              environment={environment}
++              mcpUrl={mcpUrl}
++              choice={choice}
++              access={hostedApproval ? null : access}
++            />
++            {note}
++          </div>
+         ) : null}
+       </WizardPanel>
+       {open ? (
+@@ -207,6 +263,9 @@ const DEFAULT_LEVELS: readonly AuthMcpClientAccess[] = [
+   "read-only",
+ ];
+ 
++/** An app on the open internet starts where every risky step still asks. */
++const SUPERVISED_LEVELS: readonly AuthMcpClientAccess[] = ["approval-required", "read-only"];
++
+ /** Why each level cannot be granted on this environment; absent when it can. */
+ function useGrantableLevels(environment: EnvironmentPresentation) {
+   const environmentId = environment.environmentId;
+diff --git a/apps/web/src/components/mcp/mcpApps.ts b/apps/web/src/components/mcp/mcpApps.ts
+index 9061f3b9..7b5d97a5 100644
+--- a/apps/web/src/components/mcp/mcpApps.ts
++++ b/apps/web/src/components/mcp/mcpApps.ts
+@@ -73,6 +73,7 @@ export const MCP_APPS: readonly McpApp[] = [
+       msg("Choose Add custom connector and paste the URL."),
+       msg("The Free plan allows one custom connector."),
+     ],
++    note: msg("Claude Duet uses the connectors in your Claude account."),
+     docs: "https://claude.com/docs/connectors/building/directory-vs-custom",
+   },
+   {
+diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
+index b1f7e911..58e6c978 100644
+--- a/apps/web/src/components/settings/ConnectionsSettings.tsx
++++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
+@@ -128,6 +128,7 @@ import {
+   SavedBackendListRow,
+ } from "./SavedEnvironmentRows";
+ import { MachinesUnifiedView } from "./MachineConnections";
++import { CloudAgentsRow } from "../mcp/CloudAgents";
+ import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
+ import { useNotificationMode } from "./useNotificationMode";
+ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+@@ -998,7 +999,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+         renderDisabledNetworkAccessRow()
+       ) : null}
+       {isPrimaryAccess && primaryEnvironment ? (
+-        <LocalEnvironmentMcpUrlRow entry={primaryEnvironment.entry} />
++        <>
++          <LocalEnvironmentMcpUrlRow entry={primaryEnvironment.entry} />
++          <CloudAgentsRow
++            onConnect={() => openUseInAnotherApp(primaryEnvironment.environmentId)}
++          />
++        </>
+       ) : null}
+       {canManageLocalBackend ? (
+         <SettingsRow
+diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
+index e528e9a8..afc890ca 100644
+--- a/apps/web/src/components/settings/settingsSearch.ts
++++ b/apps/web/src/components/settings/settingsSearch.ts
+@@ -1723,6 +1723,15 @@ const SETTINGS_SEARCH_ITEMS = [
+     targetId: "connections-environment",
+     searchTerms: [msg("outside agents chatgpt claude codex hosted bot oauth server address copy")],
+   },
++  {
++    id: "cloud-agents",
++    localEnvironmentOnly: true,
++    desktopOnly: true,
++    title: msg("Cloud apps"),
++    to: "/settings/connections",
++    targetId: "connections-environment",
++    searchTerms: [msg("claude duet chatgpt cloud agents mcp public address tailscale funnel")],
++  },
+   {
+     id: "connect-device-approval",
+     title: msg("Require approval for new devices"),

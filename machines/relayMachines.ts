@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import { cloudAgentsAction } from "./cloudAgents.ts";
 import {
   connectHub,
   controlLocalHub,
@@ -140,5 +141,14 @@ export const relayHubUpdate = DesktopIpc.makeIpcMethod({
       options = {};
     }
     return JSON.stringify(yield* Effect.promise(() => updateHub(options)));
+  }),
+});
+
+export const relayCloudAgents = DesktopIpc.makeIpcMethod({
+  channel: "relay:cloud-agents",
+  payload: Schema.String,
+  result: Schema.String,
+  handler: Effect.fn("desktop.ipc.cloudAgents")(function* (action) {
+    return JSON.stringify(yield* Effect.promise(() => cloudAgentsAction(action)));
   }),
 });

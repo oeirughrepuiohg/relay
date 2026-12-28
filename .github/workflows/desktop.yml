@@ -58,17 +58,18 @@ jobs:
           git fetch --no-tags --depth=1 origin "$(cat overlay/upstream)"
           git checkout --detach FETCH_HEAD
           git apply overlay/relay.patch overlay/mac-update.patch overlay/machines.patch
-          cp overlay/machines/{machineFeed,hubManager,relayMachines}.ts apps/desktop/src/ipc/methods/
+          cp overlay/machines/{machineFeed,hubManager,relayMachines,cloudAgents,cloudAgentGateway}.ts apps/desktop/src/ipc/methods/
           cp overlay/machines/machineTray.ts apps/desktop/src/app/
           cp overlay/machines/{MachineConnections,HubSettings}.tsx apps/web/src/components/settings/
           cp overlay/machines/{themeSync.ts,ThemeSyncRow.tsx} apps/web/src/components/settings/
           cp overlay/machines/{RelayMachines.tsx,machineAssociations.ts,hubUpdate.ts} apps/web/src/components/sidebar/
+          cp overlay/machines/CloudAgents.tsx apps/web/src/components/mcp/
           cp overlay/relayMac.ts apps/desktop/src/updates/
           mkdir -p apps/desktop/resources/relay-hub
           cp overlay/machines/service/{pyproject.toml,LICENSE,README.md,report.py} apps/desktop/resources/relay-hub/
           cp -r overlay/machines/service/relay_machines apps/desktop/resources/relay-hub/
           rm -rf apps/desktop/resources/relay-hub/relay_machines/__pycache__
-          git apply overlay/settings.patch
+          git apply overlay/settings.patch overlay/cloud-agents.patch
           python3 overlay/brand.py
           echo "APP_VERSION=$(cat overlay/version)" >> "$GITHUB_ENV"
       - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb

@@ -14,6 +14,7 @@ Unofficial desktop fork of [T3 Code](https://github.com/pingdotgg/t3code). Indep
 - See lines added/removed per thread in the sidebar.
 - Discover computers on your Tailscale network automatically and manage connections and agent access in [Machines](#machines).
 - Check machine status from the menu bar or system tray, and open alerts directly into a troubleshooting thread.
+- Let Claude and other cloud agents see and message your sessions, [without a T3 account](#cloud-apps).
 - Sync themes and light/dark mode across machines via the [optional hub](#optional-hub-service).
 - Automatic telemetry and crash reporting to T3 are disabled.
 
@@ -53,6 +54,22 @@ When Tailscale is running, Relay discovers computers and servers on your tailnet
 ### Optional hub service
 
 Machines works without a server. For alerts while your desktops are closed, health readings, theme sync or an MCP machine registry, open **Settings → Machines → Set up hub** in Relay to scan your tailnet, connect to an existing hub, or host one on any always-on macOS, Linux, or Windows computer. See the [Relay Machines hub guide](machines/service/README.md) for standalone CLI and Docker setup.
+
+## Cloud apps
+
+Cloud agents such as Claude can list, read, start and message your sessions. This needs [Tailscale](https://tailscale.com) on the computer running Relay.
+
+1. Turn on **Cloud apps** in **Settings → Machines → Server & Routes**. The first time, a Tailscale admin approves public addresses in the browser.
+2. Choose the app and what it may do, then follow the steps to connect it. **Read only** can't change anything. **Supervised** can also message and start sessions, which ask you before risky steps.
+
+Claude Duet works with the connectors in your Claude account. Anthropic doesn't say whether that includes custom ones such as this.
+
+- **What is public:** only the agent tools and their sign-in, through Tailscale Funnel. The rest of Relay stays private, and every app needs a one-time code from you. The computer's Tailscale name becomes public.
+- **When it works:** while Relay is open and the computer is awake. Quitting Relay takes the address down.
+- **Port 443:** Claude documents support for port 443 only. If Tailscale already serves something there, Relay leaves it private and uses 8443 or 10000, which Claude may not accept. Move the other service to a different port, then turn Cloud apps off and on.
+- **Removing an app:** revoke it in **Settings → Sharing & access**. Turning Cloud apps off closes the address for all of them.
+
+What an app reads goes to its provider.
 
 ## Building from source
 
