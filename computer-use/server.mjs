@@ -251,11 +251,37 @@ const oneLine = (text, max) => {
 const elementName = (element) =>
   element.label || element.title || element.description || element.identifier || "";
 
-async function look(app, signal) {
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The window a person would mean. Apps also keep hidden helper windows, which Peekaboo may pick. */
+async function mainWindow(app, signal) {
+  const { data } = await peekaboo(["window", "list", "--pid", String(app.pid)], signal);
+  const shown = data.windows.filter((window) => window.is_on_screen);
+  return (shown.find((window) => window.is_key) ?? shown.find((w) => w.window_title) ?? shown[0])
+    ?.window_id;
+}
+
+async function lookOnce(app, signal) {
+  const id = await mainWindow(app, signal);
+  if (id === undefined) {
+    fail(
+      `${app.name} shows no window. It may be starting, minimized, on another desktop, or waiting for the user to answer a macOS prompt.`,
+    );
+  }
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), "relay-computer-"));
   try {
     const file = path.join(folder, "window.png");
-    const { data } = await peekaboo(["see", "--pid", String(app.pid), "--path", file], signal);
+    const see = ["see", "--window-id", String(id)];
+    let data;
+    try {
+      ({ data } = await peekaboo([...see, "--path", file], signal));
+    } catch (error) {
+      if (!(error instanceof ToolError) || signal.aborted) throw error;
+      // Peekaboo refuses a joint look when an app and macOS title the window differently, as
+      // Dictionary's search does. The elements come last: their snapshot is the one to act on.
+      await peekaboo([...see, "--no-elements", "--path", file], signal);
+      ({ data } = await peekaboo([...see, "--tree", "--no-screenshot"], signal));
+    }
     return {
       snapshot: data.snapshot_id,
       window: data.window_title,
@@ -267,12 +293,28 @@ async function look(app, signal) {
   }
 }
 
+/** Looks again for up to `patience` ms, since a window can be opening or changing. */
+async function look(app, signal, patience = 2_000) {
+  const end = Date.now() + patience;
+  for (;;) {
+    try {
+      return await lookOnce(app, signal);
+    } catch (error) {
+      if (!(error instanceof ToolError) || signal.aborted || Date.now() >= end) throw error;
+    }
+    await pause(400);
+  }
+}
+
 function describe(app, view, notes = []) {
   const useful = view.elements.filter(
     (element) => element.is_actionable || element.value || /text/i.test(element.role ?? ""),
   );
   const lines = useful.slice(0, MAX_ELEMENTS).map((element) => {
-    const value = element.value ? ` = ${JSON.stringify(oneLine(element.value, 200))}` : "";
+    const value =
+      element.value && element.value !== elementName(element)
+        ? ` = ${JSON.stringify(oneLine(element.value, 200))}`
+        : "";
     const off = element.is_enabled === false ? " (disabled)" : "";
     return `${element.id} ${element.role} ${JSON.stringify(oneLine(elementName(element), 80))}${value}${off}`;
   });
@@ -347,7 +389,14 @@ const tools = {
         return `${oneLine(app.name, 80)} (${app.id ?? "no identifier"}): ${state}`;
       }),
     );
-    return { content: [{ type: "text", text: [...lines, "Ask for any other installed app with computer_open."].join("\n") }] };
+    return {
+      content: [
+        {
+          type: "text",
+          text: [...lines, "Ask for any other installed app with computer_open."].join("\n"),
+        },
+      ],
+    };
   },
 
   async computer_open(input, signal) {
@@ -387,20 +436,20 @@ const tools = {
       const { id } = app;
       let started;
       for (let tries = 0; tries < 20 && !started; tries++) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await pause(500);
         started = await findRunning(id, signal);
       }
       app = started ?? fail(`${app.name} did not start.`);
     }
-    const view = await tools.computer_see({ app: app.id }, signal);
+    const view = await tools.computer_see({ app: app.id }, signal, 10_000);
     view.content[0].text = `The user allowed ${oneLine(app.name, 60)} for this session.\n${view.content[0].text}`;
     return view;
   },
 
-  async computer_see(input, signal) {
+  async computer_see(input, signal, patience) {
     const app = await approvedApp(text(input.app, "app"), signal);
     await takeLock();
-    const view = await look(app, signal);
+    const view = await look(app, signal, patience);
     seen.set(app.id, view);
     return describe(app, view);
   },
@@ -413,35 +462,39 @@ const tools = {
     }
     let view = seen.get(app.id) ?? fail(`Call computer_see for ${app.name} first.`);
     const notes = [];
-    for (const [index, action] of actions.entries()) {
-      const step = `${index + 1}. ${oneLine(action?.do, 20)} ${JSON.stringify(oneLine(action?.target ?? action?.key, 80))}`;
-      // Ids are renumbered by each look, so a later step's id would point at something else.
-      if (index > 0 && view.elements.some((element) => element.id === action?.target)) {
-        notes.push(`${step}: not done. Only the first action may use an id; name the element.`);
-        break;
-      }
-      try {
-        const args = command(action ?? {}, view);
-        // Checked before every step, so a thread that lost the Mac stops midway.
-        await takeLock();
-        seen.delete(app.id);
-        const reply = await peekaboo(args, signal);
-        const sure = reply.outcome?.effect === "confirmed";
-        notes.push(`${step}: ${sure ? "done" : "sent; check the result below"}`);
-      } catch (error) {
-        if (!(error instanceof ToolError) || signal.aborted) throw error;
-        notes.push(`${step}: failed. ${error.message}`);
-        if (index < actions.length - 1) notes.push("The remaining actions were not run.");
+    let failed = false;
+    try {
+      for (const [index, action] of actions.entries()) {
+        const step = `${index + 1}. ${oneLine(action?.do, 20)} ${JSON.stringify(oneLine(action?.target ?? action?.key, 80))}`;
+        // Ids are renumbered by each look, so a later step's id would point at something else.
+        const staleId = index > 0 && view.elements.some((element) => element.id === action?.target);
+        try {
+          if (staleId) fail("Only the first action may use an id; name the element.");
+          const args = command(action ?? {}, view);
+          // Checked before every step, so a thread that lost the Mac stops midway.
+          await takeLock();
+          seen.delete(app.id);
+          const reply = await peekaboo(args, signal);
+          const sure = reply.outcome?.effect === "confirmed";
+          notes.push(`${step}: ${sure ? "done" : "sent; check the result below"}`);
+        } catch (error) {
+          if (!(error instanceof ToolError) || signal.aborted) throw error;
+          failed = true;
+          notes.push(`${step}: failed. ${error.message}`);
+        }
+        if (failed && index < actions.length - 1) notes.push("The remaining actions were not run.");
         view = await look(app, signal);
-        break;
+        if (failed) break;
       }
-      view = await look(app, signal);
+    } catch (error) {
+      if (!(error instanceof ToolError) || signal.aborted) throw error;
+      // Actions already sent must be reported, or the agent would repeat them.
+      return fail(
+        [...notes, `Could not look at ${app.name} afterwards: ${error.message}`].join("\n"),
+      );
     }
     seen.set(app.id, view);
-    return {
-      ...describe(app, view, notes),
-      ...(notes.some((note) => /: (failed|not done)\./.test(note)) ? { isError: true } : {}),
-    };
+    return { ...describe(app, view, notes), ...(failed ? { isError: true } : {}) };
   },
 };
 

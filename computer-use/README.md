@@ -30,6 +30,7 @@ Needs macOS 15 or later and Node 22 or later.
 ## Limits
 
 - `press` works only if the app already holds keyboard focus. `set_text` fills a field without it.
+- An app must show a window. One that is minimized, on another desktop or waiting on a macOS prompt can't be used until you bring it back.
 - Peekaboo can't confirm most clicks, so every action is followed by a new look at the window.
 
 ## Test

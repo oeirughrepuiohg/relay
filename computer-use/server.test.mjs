@@ -15,10 +15,18 @@ const out = (value) => console.log(JSON.stringify(value));
 fs.appendFileSync(dir + "/log", JSON.stringify(args) + "\\n");
 if (args[0] === "app") {
   out({ success: true, data: { apps: JSON.parse(fs.readFileSync(dir + "/apps.json", "utf8")) } });
+} else if (args[0] === "window") {
+  const shown = !fs.existsSync(dir + "/hidden") && { window_id: 7, window_title: "Main", is_on_screen: true };
+  out({ success: true, data: { windows: [{ window_id: 6, window_title: "", is_on_screen: false }, shown].filter(Boolean) } });
+} else if (args[0] === "see" && fs.existsSync(dir + "/split") && !args.includes("--tree") && !args.includes("--no-elements")) {
+  out({ success: false, error: { message: "Inconsistent title." } });
+} else if (args[0] === "see" && args.includes("--no-elements")) {
+  fs.writeFileSync(at("--path"), "png");
+  out({ success: true, data: { snapshot_id: "picture" } });
 } else if (args[0] === "see") {
   const n = fs.existsSync(dir + "/n") ? Number(fs.readFileSync(dir + "/n")) + 1 : 1;
   fs.writeFileSync(dir + "/n", String(n));
-  fs.writeFileSync(at("--path"), "png");
+  if (args.includes("--path")) fs.writeFileSync(at("--path"), "png");
   const el = (i, label, role = "button") => ({ id: "elem_" + (i + n), label, role, is_actionable: true });
   out({ success: true, data: { snapshot_id: "s" + n, window_title: "Main", ui_elements: [
     el(1, "One"), el(2, "Two"), el(3, "Twin"), el(4, "Twin"), el(5, "Slow"), el(6, "Bad"), el(7, "Note", "textField")] } });
@@ -114,7 +122,8 @@ const log = async (dir) =>
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
-const acted = async (dir) => (await log(dir)).filter(([name]) => name !== "app" && name !== "see");
+const acted = async (dir) =>
+  (await log(dir)).filter(([name]) => !["app", "window", "see"].includes(name));
 const until = async (check) => {
   for (let i = 0; i < 200; i++) {
     if (await check()) return;
@@ -251,6 +260,35 @@ test("stops at an id that went stale, an unclear name and a refusal", { skip }, 
   assert.match(refused.text, /Refused\. Look again\.[^]*remaining actions were not run/);
   assert.equal(refused.error, true);
   assert.equal((await acted(dir)).length, 2);
+});
+
+test("looks at the visible window, in two parts when Peekaboo refuses one", { skip }, async (t) => {
+  const dir = await fixture(t);
+  const { call } = await connect(t, dir);
+  await fs.writeFile(path.join(dir, "split"), "");
+  const view = await call("computer_open", open);
+  assert.equal(view.content[1].type, "image");
+  await call("computer_act", { app: "Calculator", actions: [{ do: "click", target: "One" }] });
+  assert.equal((await acted(dir))[0][4], "s1");
+  const looks = (await log(dir)).filter(([name]) => name === "see");
+  assert.ok(looks.every((args) => args[2] === "7"));
+});
+
+test("reports what was done when the window then goes away", { skip }, async (t) => {
+  const dir = await fixture(t);
+  const { call } = await connect(t, dir);
+  await call("computer_open", open);
+  await fs.writeFile(path.join(dir, "hidden"), "");
+  const result = await call("computer_act", {
+    app: "Calculator",
+    actions: [
+      { do: "click", target: "One" },
+      { do: "click", target: "Two" },
+    ],
+  });
+  assert.equal(result.error, true);
+  assert.match(result.text, /1\. click "One": sent[^]*shows no window/);
+  assert.equal((await acted(dir)).length, 1);
 });
 
 test("one thread at a time, handed over on exit or when idle", { skip }, async (t) => {
