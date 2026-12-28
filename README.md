@@ -70,11 +70,11 @@ Machines works without a server. For alerts while your desktops are closed, heal
 
 Agents can use Mac apps in the background, or take over the screen for apps that need it. [Peekaboo](https://github.com/openclaw/Peekaboo) does the seeing and clicking. Needs macOS 15 or later.
 
-1. From [Peekaboo's releases](https://github.com/openclaw/Peekaboo/releases/latest), install the app in Applications and put the `peekaboo` command in `/usr/local/bin`, `/opt/homebrew/bin` or `~/.local/bin`. Both must be 4.11.1 or later.
-2. Open Peekaboo and allow Screen Recording, Accessibility and Event Synthesizing in its **Permissions…** window.
-3. Turn on **Computer use** in **Settings → Tools**, and choose the access:
+1. Turn on **Computer use** in **Settings → Tools**, and choose the access:
    - **Ask first:** Claude asks before it uses each app, and again before it takes over the screen. Other agents can't use apps.
    - **Full access:** any agent can use apps and the screen without asking.
+2. Press **Install** next to Peekaboo. Relay downloads it from Peekaboo's GitHub releases, checks it and opens it.
+3. Allow Screen Recording, Accessibility and Event Synthesizing in Peekaboo's **Permissions…** window.
 4. Start a new thread.
 
 Terminals, code editors, browsers, password managers, Finder, System Settings and Relay stay off limits either way. Those limits don't bind an agent with shell access, which can run `peekaboo` itself, so quit Peekaboo when you don't need it. [More about the rules and limits](computer-use/README.md).

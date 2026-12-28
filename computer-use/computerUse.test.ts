@@ -1,4 +1,6 @@
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
@@ -43,6 +45,55 @@ it.skipIf(process.platform === "win32")("follows Relay when it moves", async () 
   await chmod(moved, 0o755);
   await make(moved).refresh();
   expect(await readFile(launcher, "utf8")).toContain("Relay'");
+});
+
+it.skipIf(process.platform !== "darwin")("installs only the exact Peekaboo files", async () => {
+  // Reports what is missing, as the real server does.
+  await writeFile(
+    join(dir, "server.mjs"),
+    `import { existsSync } from "node:fs";
+const has = (file) => existsSync(new URL(file, import.meta.url));
+console.log(JSON.stringify(!has("support/peekaboo/peekaboo") ? { state: "missing", part: "command" }
+  : !has("apps/Peekaboo.app") ? { state: "missing", part: "app" } : { state: "ready" }));`,
+  );
+  await mkdir(join(dir, "source/tool"), { recursive: true });
+  await mkdir(join(dir, "source/Peekaboo.app"));
+  await writeFile(join(dir, "source/tool/peekaboo"), "tool");
+  await writeFile(join(dir, "source/Peekaboo.app/file"), "app");
+  const cwd = join(dir, "source");
+  execFileSync("/usr/bin/tar", ["-czf", "tool.tar.gz", "tool"], { cwd });
+  execFileSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", "Peekaboo.app", "app.zip"], { cwd });
+  const pinned = async (file: string) => ({
+    file,
+    sha256: createHash("sha256")
+      .update(await readFile(join(cwd, file)))
+      .digest("hex"),
+  });
+  const packages = { command: await pinned("tool.tar.gz"), app: await pinned("app.zip") };
+  const opened: (readonly string[])[] = [];
+  let tampered = true;
+  const computerUse = makeComputerUse({
+    platform: "darwin",
+    server: join(dir, "server.mjs"),
+    launcher: join(dir, "support", "launcher"),
+    appFolders: [join(dir, "not-there"), join(dir, "apps")],
+    packages,
+    download: async (file) => (tampered ? Buffer.from("other") : readFile(join(cwd, file))),
+    open: async (args) => opened.push(args),
+  });
+
+  expect(await computerUse.installHelper()).toMatchObject({
+    helper: { state: "missing", part: "command" },
+    install: { state: "failed", message: expect.stringContaining("not the file Relay expected") },
+  });
+  expect(await readdir(join(dir, "support"))).toEqual(["launcher"]);
+
+  tampered = false;
+  const result = await computerUse.installHelper();
+  expect(result).toMatchObject({ helper: { state: "ready" } });
+  expect(result).not.toHaveProperty("install");
+  expect(await readdir(join(dir, "apps"))).toEqual(["Peekaboo.app"]);
+  expect(opened).toEqual([[join(dir, "apps", "Peekaboo.app")]]);
 });
 
 it("is for Macs only", async () => {

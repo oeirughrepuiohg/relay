@@ -75,6 +75,35 @@ it("opens Peekaboo and says which permission is missing", async () => {
     .toBeVisible();
 });
 
+it("installs Peekaboo, and says why when it can't", async () => {
+  const missing = supported({ state: "missing", part: "command" });
+  const failed = { ...missing, install: { state: "failed", message: "GitHub answered 503." } };
+  const answers: Record<string, unknown> = { status: missing, install: failed };
+  const computerUse = install(answers);
+  await using screen = await render(<Section initial={entry(true, "ask")} onSave={vi.fn()} />);
+  const button = screen.getByRole("button", { name: "Install", exact: true });
+  await button.click();
+  answers.status = failed;
+  expect(computerUse).toHaveBeenCalledWith("install");
+  await expect
+    .element(screen.getByText("Couldn't install Peekaboo. GitHub answered 503."))
+    .toBeVisible();
+  answers.status = answers.install = supported({
+    state: "permissions",
+    missing: ["Accessibility"],
+  });
+  await button.click();
+  await expect.element(screen.getByText(/Permissions window: Accessibility/)).toBeVisible();
+});
+
+it("shows an install that is still running", async () => {
+  install({
+    status: { ...supported({ state: "missing", part: "app" }), install: { state: "running" } },
+  });
+  await using screen = await render(<Section initial={entry(true, "ask")} onSave={vi.fn()} />);
+  await expect.element(screen.getByRole("button", { name: /Installing…/ })).toBeDisabled();
+});
+
 it("is not shown where Relay can't use apps", async () => {
   const computerUse = install({ status: { supported: false } });
   await using screen = await render(<Section onSave={vi.fn()} />);

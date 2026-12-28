@@ -17,7 +17,13 @@ delete process.env.ELECTRON_RUN_AS_NODE;
 // An app started from the Dock has a short PATH, so the usual folders are looked at too.
 const PEEKABOO =
   process.env.RELAY_PEEKABOO ??
-  ["/opt/homebrew/bin", "/usr/local/bin", path.join(HOME, ".local/bin")]
+  [
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    path.join(HOME, ".local/bin"),
+    // Where Relay's Install button puts it.
+    path.join(SUPPORT, "Relay/peekaboo"),
+  ]
     .map((folder) => path.join(folder, "peekaboo"))
     .find((file) => existsSync(file)) ??
   "peekaboo";

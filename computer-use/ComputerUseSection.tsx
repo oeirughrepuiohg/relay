@@ -2,7 +2,6 @@ import type { McpServerConfig } from "@t3tools/contracts/agentTools";
 import { useGT } from "gt-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
-import { readLocalApi } from "~/localApi";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
@@ -12,7 +11,6 @@ import { useSearchableSetting } from "./settingsSearch";
 
 export const COMPUTER_USE_SERVER = "relay-computer";
 const ACCESS_VARIABLE = "RELAY_COMPUTER_ACCESS";
-const PEEKABOO_URL = "https://github.com/oeirughrepuiohg/relay#computer-use";
 
 /** Mirrors `ComputerUseStatus` in the desktop's computerUse.ts. */
 type Helper =
@@ -22,7 +20,16 @@ type Helper =
   | { readonly state: "ready" };
 type Status =
   | { readonly supported: false }
-  | { readonly supported: true; readonly command: string; readonly helper: Helper };
+  | {
+      readonly supported: true;
+      readonly command: string;
+      readonly helper: Helper;
+      readonly install?: Install;
+    };
+type Install =
+  | { readonly state: "running" }
+  | { readonly state: "failed"; readonly message: string };
+type Action = "status" | "open" | "install";
 type Access = "ask" | "full";
 
 const accessOf = (config: McpServerConfig | undefined): Access =>
@@ -34,7 +41,7 @@ const accessOf = (config: McpServerConfig | undefined): Access =>
 function useComputerUse(watch: boolean) {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const act = useCallback(async (action: "status" | "open") => {
+  const act = useCallback(async (action: Action) => {
     try {
       const answer = await window.relayMachines?.computerUse?.(action);
       setStatus(answer === undefined ? { supported: false } : (JSON.parse(answer) as Status));
@@ -140,7 +147,7 @@ export function ComputerUseSection({
               </div>,
             )}
           />
-          <PeekabooRow helper={status.helper} error={error} onOpen={() => act("open")} />
+          <PeekabooRow helper={status.helper} install={status.install} error={error} act={act} />
         </>
       ) : null}
     </SettingsSection>
@@ -149,15 +156,26 @@ export function ComputerUseSection({
 
 function PeekabooRow({
   helper,
+  install,
   error,
-  onOpen,
+  act,
 }: {
   readonly helper: Helper;
+  readonly install: Install | undefined;
   readonly error: string | null;
-  readonly onOpen: () => Promise<void>;
+  readonly act: (action: Action) => Promise<void>;
 }) {
   const gt = useGT();
-  const [opening, setOpening] = useState(false);
+  const [acting, setActing] = useState(false);
+  const missing = helper.state === "missing";
+  // Still true after leaving Settings and coming back, which `acting` isn't.
+  const installing = install?.state === "running";
+  const busy = acting || installing;
+  const problem =
+    error ??
+    (missing && install?.state === "failed"
+      ? gt`Couldn't install Peekaboo. ${{ reason: install.message }}`
+      : null);
   const description = () => {
     switch (helper.state) {
       case "ready":
@@ -167,9 +185,7 @@ function PeekabooRow({
       case "permissions":
         return gt`Allow this in Peekaboo's Permissions window: ${{ permissions: helper.missing.join(", ") }}.`;
       case "missing":
-        return helper.part === "app"
-          ? gt`Install the Peekaboo app, which sees and clicks for the agent.`
-          : gt`Install Peekaboo's app and command-line tool, which see and click for the agent.`;
+        return gt`A free app that sees and clicks for the agent. Relay downloads it from GitHub.`;
     }
   };
   return (
@@ -178,34 +194,30 @@ function PeekabooRow({
       description={
         <>
           <span role="status">{description()}</span>
-          {error === null ? null : (
+          {problem === null ? null : (
             <span role="alert" className="block text-destructive">
-              {error}
+              {problem}
             </span>
           )}
         </>
       }
       control={
-        helper.state === "ready" ? null : helper.state === "missing" ? (
+        helper.state === "ready" && !installing ? null : (
           <Button
             size="sm"
             variant="outline"
-            onClick={() => void readLocalApi()?.shell.openExternal(PEEKABOO_URL)}
-          >
-            {gt`How to install`}
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={opening}
+            disabled={busy}
             onClick={() => {
-              setOpening(true);
-              void onOpen().finally(() => setOpening(false));
+              setActing(true);
+              void act(missing ? "install" : "open").finally(() => setActing(false));
             }}
           >
-            {opening ? <Spinner size="sm" tone="muted" /> : null}
-            {gt`Open Peekaboo`}
+            {busy ? <Spinner size="sm" tone="muted" /> : null}
+            {installing || (missing && acting)
+              ? gt`Installing…`
+              : missing
+                ? gt`Install`
+                : gt`Open Peekaboo`}
           </Button>
         )
       }

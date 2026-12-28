@@ -23,7 +23,7 @@ Choose **Full access** in **Settings → Tools → Computer use** to stop the ca
 
 In Relay, follow [Computer use](../README.md#computer-use). The switch manages an MCP server named `relay-computer` for all projects. A project with its own server of that name keeps using its own, whatever the switch says.
 
-In T3 Code, or to run it from this folder, install Peekaboo the same way. Then add an MCP server in **Settings → Tools**, which needs Node 22 or later:
+In T3 Code, or to run it from this folder, install the app from [Peekaboo's releases](https://github.com/openclaw/Peekaboo/releases/latest) and put the `peekaboo` command in `/usr/local/bin`, `/opt/homebrew/bin` or `~/.local/bin`. Both must be 4.11.1 or later. Then add an MCP server in **Settings → Tools**, which needs Node 22 or later:
 
 - Command: the full path to `node`
 - Argument: the full path to `server.mjs`
@@ -32,7 +32,7 @@ In T3 Code, or to run it from this folder, install Peekaboo the same way. Then a
 
 ## In the app
 
-- `computerUse.ts` runs in the desktop app. It writes the script the MCP server entry starts, and reports Peekaboo's state.
+- `computerUse.ts` runs in the desktop app. It writes the script the MCP server entry starts, reports Peekaboo's state, and installs it. It accepts one pinned release, checked by SHA-256. The app goes in `/Applications`, or `~/Applications` without admin rights. The command goes in `~/Library/Application Support/Relay/peekaboo`.
 - `ComputerUseSection.tsx` is the Settings section.
 - `../computer-use.patch` connects both to T3 Code.
 
