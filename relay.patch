@@ -1393,3 +1393,133 @@ index f7f47ccb..54910bc1 100644
 +    </span>
 +  );
 +}
+diff --git a/apps/web/src/components/chat/ModelListRow.tsx b/apps/web/src/components/chat/ModelListRow.tsx
+index b1df47d5..219a0168 100644
+--- a/apps/web/src/components/chat/ModelListRow.tsx
++++ b/apps/web/src/components/chat/ModelListRow.tsx
+@@ -1,6 +1,6 @@
+ import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+ import { T, useGT } from "gt-react";
+-import { memo } from "react";
++import { memo, useRef, useState } from "react";
+ import { CheckIcon, StarIcon } from "lucide-react";
+ import { getDisplayModelName } from "./providerIconUtils";
+ import { ComboboxItem } from "../ui/combobox";
+@@ -44,6 +44,11 @@ export const ModelListRow = memo(function ModelListRow(props: {
+     name: props.name,
+     subProvider: props.subProvider,
+   };
++  const nameRef = useRef<HTMLDivElement>(null);
++  const subProviderRef = useRef<HTMLSpanElement>(null);
++  const [cutOff, setCutOff] = useState(false);
++  const fullName = [getDisplayModelName(model), props.subProvider].filter(Boolean).join(" · ");
++  const tooltip = [cutOff ? fullName : null, props.disabledReason].filter(Boolean).join(" · ");
+ 
+   const row = (
+     <ComboboxItem
+@@ -52,6 +57,13 @@ export const ModelListRow = memo(function ModelListRow(props: {
+       index={props.index}
+       value={modelPickerModelKey(props.instanceId, props.slug)}
+       disabled={Boolean(props.disabledReason)}
++      onPointerEnter={() =>
++        setCutOff(
++          [nameRef.current, subProviderRef.current].some(
++            (element) => element !== null && element.scrollWidth > element.clientWidth,
++          ),
++        )
++      }
+       className={cn(
+         "group relative w-full !min-w-0 max-w-full cursor-pointer",
+         props.disabledReason &&
+@@ -74,21 +86,17 @@ export const ModelListRow = memo(function ModelListRow(props: {
+       />
+       <div className="min-w-0 flex-1 text-left">
+         <div className="flex min-w-0 items-center gap-2">
+-          <div
+-            className="min-w-0 truncate text-sm font-normal leading-snug"
+-            // Names the row in full on hover only when it is cut off.
+-            onPointerEnter={(event) => {
+-              const name = event.currentTarget;
+-              name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
+-            }}
+-          >
++          <div ref={nameRef} className="min-w-0 truncate text-sm font-normal leading-snug">
+             {getDisplayModelName(model)}
+             {/* The logo is decorative, so name the provider for screen readers. */}
+             <span className="sr-only">, {props.providerDisplayName}</span>
+           </div>
+           {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+           {props.subProvider ? (
+-            <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
++            <span
++              ref={subProviderRef}
++              className="min-w-0 shrink truncate text-xs text-muted-foreground/70"
++            >
+               {props.subProvider}
+             </span>
+           ) : null}
+@@ -150,17 +158,13 @@ export const ModelListRow = memo(function ModelListRow(props: {
+     </ComboboxItem>
+   );
+ 
+-  if (!props.disabledReason) {
+-    return row;
+-  }
+-
+   return (
+     <SharedTooltipTrigger
+       render={row}
+-      label={props.disabledReason}
++      label={tooltip}
+       side="left"
+       align="center"
+-      disabled={false}
++      disabled={!tooltip}
+     />
+   );
+ });
+diff --git a/apps/web/src/components/chat/ProviderModelPicker.tsx b/apps/web/src/components/chat/ProviderModelPicker.tsx
+index 58a4b760..9229e123 100644
+--- a/apps/web/src/components/chat/ProviderModelPicker.tsx
++++ b/apps/web/src/components/chat/ProviderModelPicker.tsx
+@@ -160,6 +160,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
+   const gt = useGT();
+   const searchInputRef = useRef<HTMLInputElement>(null);
+   const triggerRef = useRef<HTMLButtonElement>(null);
++  const [triggerCutOff, setTriggerCutOff] = useState(false);
+   const popupRef = useRef<HTMLDivElement | null>(null);
+   // Touch opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
+   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+@@ -462,16 +463,22 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
+               />
+             </span>
+           ) : null}
+-          {props.isComposerOwned ? (
+-            <span {...triggerTextProps}>{triggerText}</span>
+-          ) : (
+-            <SharedTooltipTrigger
+-              render={<span {...triggerTextProps} />}
+-              label={triggerTooltipContent}
+-            >
+-              {triggerText}
+-            </SharedTooltipTrigger>
+-          )}
++          <SharedTooltipTrigger
++            render={
++              <span
++                {...triggerTextProps}
++                onPointerEnter={(event) => {
++                  const text = event.currentTarget;
++                  setTriggerCutOff(text.scrollWidth > text.clientWidth);
++                }}
++              />
++            }
++            label={triggerTooltipContent}
++            // The composer's button explains itself only when its name is cut off.
++            disabled={props.isComposerOwned ? !triggerCutOff : undefined}
++          >
++            {triggerText}
++          </SharedTooltipTrigger>
+           {props.triggerSuffix}
+           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
+             <Badge variant="outline" size="sm">
