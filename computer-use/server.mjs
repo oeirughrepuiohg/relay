@@ -347,7 +347,7 @@ const tools = {
         return `${oneLine(app.name, 80)} (${app.id ?? "no identifier"}): ${state}`;
       }),
     );
-    return { content: [{ type: "text", text: lines.join("\n") || "No apps are running." }] };
+    return { content: [{ type: "text", text: [...lines, "Ask for any other installed app with computer_open."].join("\n") }] };
   },
 
   async computer_open(input, signal) {
@@ -392,7 +392,9 @@ const tools = {
       }
       app = started ?? fail(`${app.name} did not start.`);
     }
-    return tools.computer_see({ app: app.id }, signal);
+    const view = await tools.computer_see({ app: app.id }, signal);
+    view.content[0].text = `The user allowed ${oneLine(app.name, 60)} for this session.\n${view.content[0].text}`;
+    return view;
   },
 
   async computer_see(input, signal) {

@@ -148,6 +148,7 @@ test("one approval covers the app for the session, and only that app", { skip },
   const { call, cards } = await connect(t, dir);
   const view = await call("computer_open", open);
   assert.equal(view.error, false);
+  assert.match(view.text, /^The user allowed Calculator/);
   assert.equal(view.content[1].type, "image");
   await call("computer_open", open);
   assert.equal(cards.length, 1);
