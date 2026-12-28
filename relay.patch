@@ -1588,3 +1588,145 @@ index c2d0f993..e90bcad9 100644
    it.effect("marks the CLI's jobs with its thread and counts it as an agent until it exits", () => {
      let runningAgents = 0;
      let releaseAgent!: () => void;
+diff --git a/apps/desktop/src/window/QuitHold.ts b/apps/desktop/src/window/QuitHold.ts
+index 26bff208..d45a979d 100644
+--- a/apps/desktop/src/window/QuitHold.ts
++++ b/apps/desktop/src/window/QuitHold.ts
+@@ -1,10 +1,10 @@
+ // oxlint-disable effecttsgo/global-timers -- Synchronous before-input-event handler; key events must be timed and the watchdog scheduled outside any Effect runtime.
+ 
+-import type { QuitShortcutHintEvent } from "@t3tools/contracts/ipc";
++import { QUIT_HOLD_DURATION_MS, type QuitShortcutHintEvent } from "@t3tools/contracts/ipc";
+ import type { QuitConfirmationMode } from "@t3tools/contracts/settings";
+ import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+ 
+-export const QUIT_HOLD_DURATION_MS = 1200;
++export { QUIT_HOLD_DURATION_MS };
+ export const QUIT_DOUBLE_PRESS_MS = 500;
+ // An auto-repeat keydown or the system key state proves the hold: macOS drops a letter keyUp
+ // while Command is down, so a release-based timer would quit anyway. Once held, quitting waits
+diff --git a/apps/web/src/components/QuitHoldOverlay.tsx b/apps/web/src/components/QuitHoldOverlay.tsx
+index 61a04698..8a006b5e 100644
+--- a/apps/web/src/components/QuitHoldOverlay.tsx
++++ b/apps/web/src/components/QuitHoldOverlay.tsx
+@@ -1,3 +1,4 @@
++import { QUIT_HOLD_DURATION_MS } from "@t3tools/contracts/ipc";
+ import { useGT } from "gt-react";
+ import { useSyncExternalStore } from "react";
+ 
+@@ -7,15 +8,22 @@ const HOLD_HINT_LINGER_MS = 1200;
+ 
+ type QuitHintMode = "hold" | "double-click";
+ 
+-let visibleMode: QuitHintMode | null = null;
+-let pressedMode: QuitHintMode = "hold";
++interface QuitHint {
++  readonly mode: QuitHintMode;
++  readonly held: boolean;
++  /** Counts presses, so each one starts the progress bar from empty. */
++  readonly press: number;
++}
++
++let quitHint: QuitHint | null = null;
++let pressCount = 0;
+ let hideTimer: number | undefined;
+ const listeners = new Set<() => void>();
+ let stopBridge: (() => void) | null = null;
+ 
+-function setVisibleMode(next: QuitHintMode | null) {
+-  if (next === visibleMode) return;
+-  visibleMode = next;
++function setQuitHint(next: QuitHint | null) {
++  if (next === quitHint) return;
++  quitHint = next;
+   for (const listener of listeners) listener();
+ }
+ 
+@@ -26,15 +34,16 @@ function subscribeQuitHint(listener: () => void): () => void {
+       window.desktopBridge?.onQuitShortcut((hint) => {
+         window.clearTimeout(hideTimer);
+         if (hint.state === "down") {
+-          pressedMode = hint.mode;
+-          setVisibleMode(hint.mode);
++          pressCount += 1;
++          setQuitHint({ mode: hint.mode, held: true, press: pressCount });
+           return;
+         }
+-        if (pressedMode === "double-click") {
+-          setVisibleMode(null);
++        if (quitHint?.mode !== "hold") {
++          setQuitHint(null);
+           return;
+         }
+-        hideTimer = window.setTimeout(() => setVisibleMode(null), HOLD_HINT_LINGER_MS);
++        setQuitHint({ ...quitHint, held: false });
++        hideTimer = window.setTimeout(() => setQuitHint(null), HOLD_HINT_LINGER_MS);
+       }) ?? null;
+   }
+   return () => {
+@@ -43,20 +52,28 @@ function subscribeQuitHint(listener: () => void): () => void {
+     window.clearTimeout(hideTimer);
+     stopBridge?.();
+     stopBridge = null;
+-    visibleMode = null;
++    quitHint = null;
+   };
+ }
+ 
+-const readQuitHint = () => visibleMode;
++const readQuitHint = () => quitHint;
++
++function fillOverHold(bar: HTMLDivElement | null) {
++  const fill = bar?.animate([{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], {
++    duration: QUIT_HOLD_DURATION_MS,
++    fill: "forwards",
++  });
++  return () => fill?.cancel();
++}
+ 
+ export function QuitHoldOverlay() {
+-  const visibleMode = useSyncExternalStore(subscribeQuitHint, readQuitHint, readQuitHint);
++  const hint = useSyncExternalStore(subscribeQuitHint, readQuitHint, readQuitHint);
+   const gt = useGT();
+ 
+-  if (!visibleMode) return null;
++  if (!hint) return null;
+   const shortcut = isMacPlatform(navigator.platform) ? "⌘Q" : "Ctrl+Q";
+   const message =
+-    visibleMode === "hold"
++    hint.mode === "hold"
+       ? gt`Hold ${{ shortcut }} or press twice to quit`
+       : gt`Press ${{ shortcut }} again to quit`;
+   return (
+@@ -66,6 +83,17 @@ export function QuitHoldOverlay() {
+     >
+       <div className="rounded-full bg-foreground/95 px-8 py-4 text-2xl font-bold text-background shadow-xl">
+         {message}
++        {hint.mode === "hold" ? (
++          <div aria-hidden className="mt-3 h-1.5 overflow-hidden rounded-full bg-background/25">
++            {hint.held ? (
++              <div
++                key={hint.press}
++                ref={fillOverHold}
++                className="h-full origin-left bg-background"
++              />
++            ) : null}
++          </div>
++        ) : null}
+       </div>
+     </div>
+   );
+diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
+index ec3ae049..f6926766 100644
+--- a/packages/contracts/src/ipc.ts
++++ b/packages/contracts/src/ipc.ts
+@@ -37,6 +37,9 @@ export interface ContextMenuItem<T extends string = string> {
+   children?: readonly ContextMenuItem<T>[];
+ }
+ 
++/** How long the quit shortcut is held to quit; the hint's progress bar fills over it. */
++export const QUIT_HOLD_DURATION_MS = 1200;
++
+ export type QuitShortcutHintEvent =
+   | { readonly state: "down"; readonly mode: Exclude<QuitConfirmationMode, "direct"> }
+   | { readonly state: "up" };
