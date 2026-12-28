@@ -50,6 +50,7 @@ When Tailscale is running, Relay discovers computers and servers on your tailnet
 - **Agent links** grants agents on one machine access to others, with optional reverse links.
 - **Monitoring match** (in **Server & Routes**) lets you fix an automatic match manually if a machine maps to the wrong environment.
 - **Investigate** starts a thread with the alert and machine readings included, and asks the agent to diagnose without changing anything. You choose the model and permissions.
+- **Dismiss** hides an alert in the Machines tab and the sidebar on this device. It comes back if the problem clears and returns or becomes critical, and **Show dismissed alerts** brings it back sooner.
 
 ### Optional hub service
 

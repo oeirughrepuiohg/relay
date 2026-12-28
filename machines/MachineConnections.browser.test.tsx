@@ -632,6 +632,15 @@ it("shows monitored hub servers in the list without double-counting them in Add 
     await expect.element(screen.getByText("nvr")).toBeVisible();
     // No jarring inline Automatic select box on auto-monitored servers.
     expect(screen.getByRole("combobox", { name: "Environment for nvr" }).query()).toBeNull();
+    // A dismissed alert stays hidden but its machine stays listed, and it can be brought back.
+    const nvrAlert = screen.getByText("disk /mnt/nvr 92% full");
+    await expect.element(screen.getByText(/1 alert$/)).toBeVisible();
+    await screen.getByRole("button", { name: "Dismiss nvr: disk /mnt/nvr 92% full" }).click();
+    await expect.element(nvrAlert).not.toBeInTheDocument();
+    expect(screen.getByText(/1 alert$/).query()).toBeNull();
+    await expect.element(screen.getByText("nvr", { exact: true })).toBeVisible();
+    await screen.getByRole("button", { name: "Show 1 dismissed alert" }).click();
+    await expect.element(nvrAlert).toBeVisible();
     // Expanding reveals the environment match picker and description.
     await screen.getByRole("button", { name: "Inspect debian-stick" }).click();
     await expect.element(screen.getByText("DNS server, always on")).toBeVisible();

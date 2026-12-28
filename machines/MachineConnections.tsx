@@ -31,6 +31,7 @@ import {
   PlusIcon,
   ServerIcon,
   TriangleAlertIcon,
+  XIcon,
 } from "lucide-react";
 import { type ReactElement, type ReactNode, useRef, useState } from "react";
 
@@ -67,6 +68,7 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
   Investigate,
   type Machine,
+  useDismissedAlerts,
   useMachineAssociations,
   useMachineFeed,
 } from "../sidebar/RelayMachines";
@@ -268,6 +270,8 @@ function MachineInlineAlerts({
   readonly machine: Machine;
   readonly environmentId?: EnvironmentId | undefined;
 }) {
+  const gt = useGT();
+  const { dismiss } = useDismissedAlerts();
   if (machine.alerts.length === 0) return null;
   return (
     <div className="space-y-1.5 px-3 pb-3 sm:pl-14 sm:pr-4">
@@ -287,17 +291,28 @@ function MachineInlineAlerts({
               <TriangleAlertIcon className="size-3.5 shrink-0" />
               <span>{alert.message}</span>
             </span>
-            <Investigate
-              machine={machine.name}
-              issue={alert.message}
-              environmentId={environmentId}
-              details={{
-                disk: machine.disk,
-                load: machine.load,
-                reported: machine.last_report,
-                since: alert.since,
-              }}
-            />
+            <div className="flex shrink-0 items-center gap-0.5">
+              <Investigate
+                machine={machine.name}
+                issue={alert.message}
+                environmentId={environmentId}
+                details={{
+                  disk: machine.disk,
+                  load: machine.load,
+                  reported: machine.last_report,
+                  since: alert.since,
+                }}
+              />
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={gt`Dismiss ${{ machine: machine.name }}: ${{ alert: alert.message }}`}
+                title={gt`Dismiss alert`}
+                onClick={() => dismiss(machine, alert)}
+              >
+                <XIcon className="size-3.5" />
+              </Button>
+            </div>
           </div>
         );
       })}
@@ -1352,7 +1367,17 @@ export function MachinesUnifiedView({
   routingAndSharing,
 }: MachinesUnifiedViewProps) {
   const gt = useGT();
-  const { fleet, offline } = useMachineFeed();
+  const { fleet: reportedFleet, offline } = useMachineFeed();
+  const { isDismissed, restoreAll } = useDismissedAlerts();
+  const fleet =
+    reportedFleet?.map((device) => ({
+      ...device,
+      alerts: device.alerts.filter((alert) => !isDismissed(device, alert)),
+    })) ?? null;
+  // Dismissing a machine's last alert must not take its row away.
+  const alertedIds = new Set(
+    reportedFleet?.filter((device) => device.alerts.length > 0).map((device) => device.id),
+  );
   const { environments, isReady } = useEnvironments();
   const peerLinkHosts = usePeerLinkHosts();
   const { rows: associated, choose, pins } = useMachineAssociations(fleet);
@@ -1443,7 +1468,7 @@ export function MachinesUnifiedView({
             !saved &&
             (ambiguous ||
               choice === monitorOnly ||
-              device.alerts.length > 0 ||
+              alertedIds.has(device.id) ||
               isMonitoredHubServer(device)),
         )
         .sort((a, b) => machineUrgency(b.device) - machineUrgency(a.device))
@@ -1459,7 +1484,10 @@ export function MachinesUnifiedView({
   const discoveredOnlineCount = discoveredUnconnected.filter(({ device }) => device.online).length;
 
   const connectedCount = environments.filter((e) => e.connection.phase === "connected").length;
-  const totalAlerts = (fleet ?? []).reduce((sum, d) => sum + d.alerts.length, 0);
+  const countAlerts = (machines: readonly Machine[] | null) =>
+    (machines ?? []).reduce((sum, d) => sum + d.alerts.length, 0);
+  const totalAlerts = countAlerts(fleet);
+  const dismissedAlerts = countAlerts(reportedFleet) - totalAlerts;
 
   const primaryExpanded = expandedIds.has("primary");
   const primaryIsPeerHost = primaryId !== null && peerLinkHostIds.has(primaryId);
@@ -1533,6 +1561,13 @@ export function MachinesUnifiedView({
               </span>
             ) : null}
           </span>
+          {dismissedAlerts > 0 ? (
+            <Button size="xs" variant="ghost" onClick={restoreAll}>
+              {dismissedAlerts === 1
+                ? gt`Show 1 dismissed alert`
+                : gt`Show ${{ count: dismissedAlerts }} dismissed alerts`}
+            </Button>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">

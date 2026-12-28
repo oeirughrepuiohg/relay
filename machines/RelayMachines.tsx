@@ -28,10 +28,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { DEFAULT_INTERACTION_MODE } from "~/types";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
-import {
-  resolveCompatibleRuntimeMode,
-  resolveRuntimeModeOptions,
-} from "../chat/runtimeModeConfig";
+import { resolveCompatibleRuntimeMode, resolveRuntimeModeOptions } from "../chat/runtimeModeConfig";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -176,13 +173,13 @@ function InvestigateDialog({
   const permissionOptions = runtimeCompatibility
     ? resolveRuntimeModeOptions(runtimeCompatibility.modes, config?.managedPolicy, m)
     : [];
-  const activePermission = permissionOptions.find(
-    (option) => option.mode === effectiveRuntimeMode,
-  );
+  const activePermission = permissionOptions.find((option) => option.mode === effectiveRuntimeMode);
   const PermissionIcon = activePermission?.icon;
 
   // Reset per-dialog overrides whenever a different alert is opened.
-  const targetKey = target ? `${target.machine}\0${target.issue}\0${target.environmentId ?? ""}` : "";
+  const targetKey = target
+    ? `${target.machine}\0${target.issue}\0${target.environmentId ?? ""}`
+    : "";
   useEffect(() => {
     setChosenSelection(null);
     setChosenRuntimeMode(null);
@@ -340,7 +337,11 @@ function InvestigateDialog({
                   if (value) setChosenRuntimeMode(value as RuntimeMode);
                 }}
               >
-                <SelectTrigger size="sm" className="w-full sm:w-52" aria-label="Investigation permissions">
+                <SelectTrigger
+                  size="sm"
+                  className="w-full sm:w-52"
+                  aria-label="Investigation permissions"
+                >
                   <SelectValue>
                     <span className="inline-flex items-center gap-1.5">
                       <PermissionIcon className="size-3.5 shrink-0" />
@@ -514,15 +515,27 @@ export function useMachineAssociations(fleet: Machine[] | null) {
 const DismissedAlertsSchema = Schema.Record(Schema.String, Schema.Number);
 const DISMISSED_ALERTS_KEY = "relay:dismissed-machine-alerts:v1";
 
-export function RelayMachines() {
-  const { fleet, offline } = useMachineFeed();
-  const [open, setOpen] = useState(false);
-  const { rows } = useMachineAssociations(fleet);
+/** Dismissed alerts, shared by the sidebar and the Machines tab. */
+export function useDismissedAlerts() {
   const [dismissed, setDismissed] = useLocalStorage(
     DISMISSED_ALERTS_KEY,
     {},
     DismissedAlertsSchema,
   );
+  return {
+    isDismissed: (machine: Machine, alert: Alert) => alertSignature(machine, alert) in dismissed,
+    dismiss: (machine: Machine, alert: Alert) =>
+      setDismissed((previous) => ({ ...previous, [alertSignature(machine, alert)]: Date.now() })),
+    restoreAll: () => setDismissed({}),
+  };
+}
+
+export function RelayMachines() {
+  const { fleet, offline } = useMachineFeed();
+  const [open, setOpen] = useState(false);
+  const { rows } = useMachineAssociations(fleet);
+  const { isDismissed, dismiss } = useDismissedAlerts();
+  const [, setDismissed] = useLocalStorage(DISMISSED_ALERTS_KEY, {}, DismissedAlertsSchema);
   const navigate = useNavigate();
 
   // Drop dismissed records for alerts that have cleared so a future recurrence notifies again.
@@ -558,20 +571,14 @@ export function RelayMachines() {
   if (visibleFleet.length === 0) return <InvestigateDialogHost />;
 
   const ranked = visibleFleet.toSorted((a, b) => urgency(b) - urgency(a));
-  const alerts = visibleFleet.reduce((n, d) => n + d.alerts.length, 0);
   const visibleAlerts = ranked
     .flatMap((machine) =>
       machine.alerts
         .toSorted((a, b) => Number(b.level === "critical") - Number(a.level === "critical"))
         .map((alert) => ({ machine, alert })),
     )
-    .filter(({ machine, alert }) => !(alertSignature(machine, alert) in dismissed));
+    .filter(({ machine, alert }) => !isDismissed(machine, alert));
   const featured = visibleAlerts[0];
-
-  const dismissAlert = (machine: Machine, alert: Alert) => {
-    const signature = alertSignature(machine, alert);
-    setDismissed((previous) => ({ ...previous, [signature]: Date.now() }));
-  };
 
   const match = (device: Machine) => {
     const env = rows.find((row) => row.device === device)?.saved;
@@ -607,10 +614,10 @@ export function RelayMachines() {
             <span className="ms-auto text-muted-foreground">
               {visibleFleet.filter((d) => d.online).length}/{visibleFleet.length} online
             </span>
-            {alerts > 0 && (
+            {visibleAlerts.length > 0 && (
               <span className="flex items-center gap-1 text-warning-foreground">
                 <TriangleAlertIcon className="size-3.5" />
-                {alerts}
+                {visibleAlerts.length}
               </span>
             )}
           </PopoverTrigger>
@@ -711,7 +718,7 @@ export function RelayMachines() {
                 size="icon-xs"
                 aria-label={"Dismiss " + featured.machine.name + " — " + featured.alert.message}
                 title="Dismiss notification"
-                onClick={() => dismissAlert(featured.machine, featured.alert)}
+                onClick={() => dismiss(featured.machine, featured.alert)}
               >
                 <XIcon className="size-3.5" />
               </Button>

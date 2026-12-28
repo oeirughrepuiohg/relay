@@ -102,6 +102,10 @@ it("dismisses sidebar notifications, lets the user pick an investigation model, 
       .element(screen.getByRole("button", { name: "Investigate storage — Disk full" }))
       .toBeVisible();
 
+    await expect
+      .element(screen.getByRole("button", { name: /Machines/ }))
+      .toHaveTextContent("Machines1/2 online2");
+
     // Dismissing the critical alert moves to the next active alert; dismissing that hides the banner.
     await screen.getByRole("button", { name: "Dismiss storage — Disk full" }).click();
     await expect
@@ -109,6 +113,10 @@ it("dismisses sidebar notifications, lets the user pick an investigation model, 
       .toBeVisible();
     await screen.getByRole("button", { name: "Dismiss backup — Late report" }).click();
     expect(screen.getByRole("button", { name: /Investigate/ }).query()).toBeNull();
+
+    // The sidebar's alert count goes too.
+    const summary = screen.getByRole("button", { name: /Machines/ });
+    await expect.element(summary).toHaveTextContent("Machines1/2 online");
 
     // Alerts remain accessible inside the Machines popover.
     await screen.getByRole("button", { name: /Machines/ }).click();
@@ -159,7 +167,11 @@ it("hides unadded Tailscale peers while rendering added or monitored Tailscale m
       label: "Desk-Mac",
       serverConfig: { hostname: "desk-mac.tail.example" },
       connection: { phase: "connected" },
-      entry: { target: { _tag: "PrimaryConnectionTarget" }, enabled: true, profile: { _tag: "None" } },
+      entry: {
+        target: { _tag: "PrimaryConnectionTarget" },
+        enabled: true,
+        profile: { _tag: "None" },
+      },
     },
   ];
   window.relayMachines = {
