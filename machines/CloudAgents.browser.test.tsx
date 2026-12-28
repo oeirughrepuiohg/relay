@@ -11,6 +11,7 @@ function install(answers: Record<string, unknown>) {
 }
 afterEach(() => {
   delete window.relayMachines;
+  vi.unstubAllGlobals();
 });
 
 function Gate() {
@@ -32,13 +33,32 @@ it("turns on from the dialog and continues once Tailscale allows it", async () =
   await expect.element(page.getByText("Let cloud apps reach Studio?")).toBeVisible();
   await page.getByRole("button", { name: "Turn on" }).click();
   await expect.element(page.getByRole("button", { name: "Open Tailscale" })).toBeVisible();
-  answers.status = { state: "on", mcpUrl: "https://mac.ts.net/mcp", standardPort: true };
+  answers.status = { state: "on", mcpUrl: "https://mac.ts.net/mcp" };
   await expect.element(page.getByText("https://mac.ts.net/mcp"), { timeout: 8_000 }).toBeVisible();
+});
+
+it("moves Relay's private address off port 443, and reports a failed move", async () => {
+  const cloudAgents = install({
+    status: { state: "off" },
+    on: { state: "port-taken", moveTo: 8444 },
+    move: { state: "port-taken", moveTo: 8444 },
+    off: { state: "off" },
+  });
+  const setTailscaleServeEnabled = vi.fn(async () => {
+    throw new Error("Could not save.");
+  });
+  vi.stubGlobal("desktopBridge", { setTailscaleServeEnabled });
+  await render(<Gate />);
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await page.getByRole("button", { name: "Move and restart" }).click();
+  await expect.element(page.getByText("Could not save.")).toBeVisible();
+  expect(setTailscaleServeEnabled).toHaveBeenCalledWith({ enabled: true, port: 8444 });
+  expect(cloudAgents).toHaveBeenLastCalledWith("off");
 });
 
 it("turns off from Settings without opening the dialog", async () => {
   const cloudAgents = install({
-    status: { state: "on", mcpUrl: "https://mac.ts.net/mcp", standardPort: true },
+    status: { state: "on", mcpUrl: "https://mac.ts.net/mcp" },
     off: { state: "off" },
   });
   const onConnect = vi.fn();

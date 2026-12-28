@@ -4,8 +4,11 @@ import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { startGateway, type Gateway, type GatewayOptions } from "./cloudAgentGateway.ts";
 
-/** Funnel's allowed ports. Claude documents 443 only, so it goes first. */
-const FUNNEL_PORTS = [443, 8443, 10000] as const;
+/** Funnel also allows 8443 and 10000, but Claude refuses any port except 443. */
+const PUBLIC_PORT = 443;
+/** Where Relay's own private address can go instead; the ports Funnel could use stay free. */
+const PRIVATE_PORTS = Array.from({ length: 100 }, (_, index) => 8444 + index);
+const REPAIR_INTERVAL_MS = 60_000;
 const COMMAND_TIMEOUT_MS = 15_000;
 /** Time to type a password into the system prompt. */
 const PERMIT_TIMEOUT_MS = 120_000;
@@ -17,14 +20,17 @@ export type CloudAgentsStatus =
   | { readonly state: "needs-permission" }
   /** Funnel or HTTPS is off for the tailnet; an admin turns it on at `url`. */
   | { readonly state: "needs-approval"; readonly url: string }
-  | { readonly state: "ports-taken" }
-  | { readonly state: "on"; readonly mcpUrl: string; readonly standardPort: boolean }
+  /** `moveTo` is set when Relay's own private address holds the port and can move there. */
+  | { readonly state: "port-taken"; readonly moveTo: number | null }
+  | { readonly state: "on"; readonly mcpUrl: string }
   | { readonly state: "error"; readonly message: string };
 
 type Saved = {
   readonly enabled: boolean;
   /** The route Relay last added, so it can recognize and remove only its own. */
   readonly route: { readonly servePort: number; readonly gatewayPort: number } | null;
+  /** Relay's private route the person agreed to move, in case it outlives the restart. */
+  readonly moving?: string;
 };
 
 export type RunTailscale = (
@@ -157,7 +163,10 @@ export function parseServeConfig(raw: string): ServeConfig {
   return { used, onlyRoot, funneled };
 }
 
-const gatewayTarget = (port: number) => `http://127.0.0.1:${port}`;
+const loopback = (port: number) => `http://127.0.0.1:${port}`;
+const isDenied = (output: string) => /access denied|--operator/i.test(output);
+const freePrivatePort = (config: ServeConfig) =>
+  PRIVATE_PORTS.find((port) => !config.used.has(port)) ?? null;
 
 export function makeCloudAgents(
   backendPort: GatewayOptions["backendPort"],
@@ -170,6 +179,8 @@ export function makeCloudAgents(
   let gateway: { readonly gateway: Gateway; readonly publicHost: string } | null = null;
 
   let stopped = false;
+  /** The person tried to turn this on, so the dialog and Settings both show what is in the way. */
+  let askedToMove = false;
 
   const load = async (): Promise<Saved> => {
     try {
@@ -181,6 +192,7 @@ export function makeCloudAgents(
           typeof route.servePort === "number" && typeof route.gatewayPort === "number"
             ? { servePort: route.servePort, gatewayPort: route.gatewayPort }
             : null,
+        ...(typeof saved.moving === "string" ? { moving: saved.moving } : {}),
       };
     } catch {
       return { enabled: false, route: null };
@@ -197,7 +209,12 @@ export function makeCloudAgents(
     return parseServeConfig(output);
   };
   const isOurs = (config: ServeConfig, route: NonNullable<Saved["route"]>) =>
-    config.onlyRoot.get(route.servePort) === gatewayTarget(route.gatewayPort);
+    config.onlyRoot.get(route.servePort) === loopback(route.gatewayPort);
+
+  const heldByRelay = async (config: ServeConfig) => {
+    const port = await backendPort();
+    return port !== null && config.onlyRoot.get(PUBLIC_PORT) === loopback(port);
+  };
 
   const removeRoute = async (route: Saved["route"]) => {
     if (route === null || !isOurs(await readServe(), route)) return;
@@ -221,37 +238,44 @@ export function makeCloudAgents(
       return { state: "needs-tailscale", reason: "stopped" };
     }
 
-    const before = await readServe();
-    const previous = saved.route !== null && isOurs(before, saved.route) ? saved.route : null;
-    // Funnel publishes everything on a port, so only ever take one with nothing else on it.
-    const servePort =
-      previous?.servePort ?? FUNNEL_PORTS.find((candidate) => !before.used.has(candidate));
-    if (servePort === undefined) return { state: "ports-taken" };
+    const servePort = PUBLIC_PORT;
+    let before = await readServe();
+    if (saved.moving !== undefined && before.onlyRoot.get(servePort) === saved.moving) {
+      const { output } = await run(["serve", `--https=${servePort}`, "--set-path=/", "off"]);
+      before = await readServe();
+      if (before.used.has(servePort) && isDenied(output)) return { state: "needs-permission" };
+    }
+    // Funnel publishes everything on a port, so only ever take it with nothing else on it.
+    if (before.used.has(servePort) && !(saved.route !== null && isOurs(before, saved.route))) {
+      if (!(await heldByRelay(before))) return { state: "port-taken", moveTo: null };
+      // Left on, the next start would race Relay's private address for the port.
+      await save({ enabled: false, route: null });
+      askedToMove = true;
+      return { state: "port-taken", moveTo: freePrivatePort(before) };
+    }
 
-    const publicHost = servePort === 443 ? dnsName : `${dnsName}:${servePort}`;
-    if (gateway?.publicHost !== publicHost) {
+    if (gateway?.publicHost !== dnsName) {
       await closeGateway();
-      gateway = { gateway: await start({ backendPort, publicHost }), publicHost };
+      gateway = {
+        gateway: await start({ backendPort, publicHost: dnsName }),
+        publicHost: dnsName,
+      };
     }
     const route = { servePort, gatewayPort: gateway.gateway.port };
-    const on: CloudAgentsStatus = {
-      state: "on",
-      mcpUrl: `https://${publicHost}/mcp`,
-      standardPort: servePort === 443,
-    };
+    const on: CloudAgentsStatus = { state: "on", mcpUrl: `https://${dnsName}/mcp` };
     if (isOurs(before, route) && before.funneled.has(servePort)) return on;
 
     // Saved first, so a crash after the command still leaves a route Relay can recognize.
     await save({ enabled: true, route });
     const { output } = await run(
-      ["funnel", "--bg", "--yes", `--https=${servePort}`, gatewayTarget(route.gatewayPort)],
+      ["funnel", "--bg", "--yes", `--https=${servePort}`, loopback(route.gatewayPort)],
       { until: /https:\/\/login\.tailscale\.com\/\S+\s/ },
     );
     const after = await readServe();
     if (isOurs(after, route) && after.funneled.has(servePort)) return on;
     const link = /https:\/\/login\.tailscale\.com\/[^\s"'<>]+/.exec(output)?.[0];
     if (link !== undefined) return { state: "needs-approval", url: link };
-    if (/access denied|--operator/i.test(output)) return { state: "needs-permission" };
+    if (isDenied(output)) return { state: "needs-permission" };
     return { state: "error", message: "Tailscale did not open the public address." };
   };
 
@@ -285,6 +309,13 @@ export function makeCloudAgents(
           await removeRoute(saved.route);
           await save({ enabled: false, route: null });
         }
+        if (askedToMove) {
+          const config = await readServe();
+          if (await heldByRelay(config)) {
+            return { state: "port-taken", moveTo: freePrivatePort(config) };
+          }
+          askedToMove = false;
+        }
         return { state: "off" };
       }),
     turnOn: () =>
@@ -292,6 +323,15 @@ export function makeCloudAgents(
         const saved = { ...(await load()), enabled: true };
         await save(saved);
         return connect(saved);
+      }),
+    /** The person agreed to move Relay's private address; the restart that moves it comes next. */
+    move: () =>
+      guarded(async () => {
+        const port = await backendPort();
+        const config = await readServe();
+        if (port === null || !(await heldByRelay(config))) return connect(await load());
+        await save({ enabled: true, route: null, moving: loopback(port) });
+        return { state: "port-taken", moveTo: freePrivatePort(config) };
       }),
     allow: () =>
       guarded(async () => {
@@ -301,6 +341,7 @@ export function makeCloudAgents(
       }),
     turnOff: () =>
       guarded(async () => {
+        askedToMove = false;
         const saved = await load();
         await save({ ...saved, enabled: false });
         await closeGateway();
@@ -329,7 +370,13 @@ export function startCloudAgents(backendPort: GatewayOptions["backendPort"]): ()
   const agents = makeCloudAgents(backendPort);
   instance = agents;
   void agents.status();
-  return agents.stop;
+  // Relay can start before Tailscale does, and nobody may have Settings open to notice.
+  const repair = setInterval(() => void agents.status(), REPAIR_INTERVAL_MS);
+  repair.unref();
+  return () => {
+    clearInterval(repair);
+    return agents.stop();
+  };
 }
 
 export async function cloudAgentsAction(action: string): Promise<CloudAgentsStatus> {
@@ -337,5 +384,6 @@ export async function cloudAgentsAction(action: string): Promise<CloudAgentsStat
   if (action === "on") return instance.turnOn();
   if (action === "off") return instance.turnOff();
   if (action === "allow") return instance.allow();
+  if (action === "move") return instance.move();
   return instance.status();
 }

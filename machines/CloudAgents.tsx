@@ -14,10 +14,10 @@ type Status =
   | { readonly state: "needs-tailscale"; readonly reason: "missing" | "stopped" }
   | { readonly state: "needs-permission" }
   | { readonly state: "needs-approval"; readonly url: string }
-  | { readonly state: "ports-taken" }
-  | { readonly state: "on"; readonly mcpUrl: string; readonly standardPort: boolean }
+  | { readonly state: "port-taken"; readonly moveTo: number | null }
+  | { readonly state: "on"; readonly mcpUrl: string }
   | { readonly state: "error"; readonly message: string };
-type Action = "status" | "on" | "off" | "allow";
+type Action = "status" | "on" | "off" | "allow" | "move";
 
 export const hasCloudAgents = () =>
   typeof window !== "undefined" && typeof window.relayMachines?.cloudAgents === "function";
@@ -40,6 +40,27 @@ export function useCloudAgents() {
     setStatus(next);
     if (action !== "status") setPending(false);
   }, []);
+  /** Moves Relay's own private address off the port cloud apps need. Relay restarts. */
+  const move = useCallback(async (port: number) => {
+    setPending(true);
+    const next = await request("move");
+    if (next.state !== "port-taken") {
+      setStatus(next);
+      setPending(false);
+      return;
+    }
+    try {
+      if (window.desktopBridge === undefined) throw new Error("Open Relay on this computer.");
+      await window.desktopBridge.setTailscaleServeEnabled({ enabled: true, port });
+    } catch (error) {
+      await request("off");
+      setStatus({
+        state: "error",
+        message: error instanceof Error ? error.message : String(error),
+      });
+      setPending(false);
+    }
+  }, []);
   useEffect(() => {
     queueMicrotask(() => void act("status"));
   }, [act]);
@@ -50,7 +71,7 @@ export function useCloudAgents() {
     const interval = window.setInterval(() => void act("status"), 4_000);
     return () => window.clearInterval(interval);
   }, [waiting, pending, act]);
-  return { status, pending, act };
+  return { status, pending, act, move };
 }
 
 type CloudAgents = ReturnType<typeof useCloudAgents>;
@@ -60,7 +81,7 @@ const openLink = (url: string) => void readLocalApi()?.shell.openExternal(url);
 /** What stands between this computer and a public address, with the one button that fixes it. */
 export function CloudAgentsGate({
   name,
-  cloudAgents: { status, pending, act },
+  cloudAgents: { status, pending, act, move },
 }: {
   readonly name: string;
   readonly cloudAgents: CloudAgents;
@@ -134,19 +155,33 @@ export function CloudAgentsGate({
           </Button>
         </Message>
       );
-    case "ports-taken":
-      return (
+    case "port-taken": {
+      const { moveTo } = status;
+      return moveTo === null ? (
         <Message
-          title={gt`No free Tailscale port`}
+          title={gt`Port 443 is in use`}
           lines={[
-            gt`Ports 443, 8443 and 10000 already serve something else. Relay won't make those public. Free one, then try again.`,
+            gt`Cloud apps need Tailscale's port 443, and something else on this computer uses it. Move that to another port, then try again.`,
           ]}
         >
-          <Button variant="outline" onClick={() => void act("status")}>
+          <Button variant="outline" disabled={pending} onClick={() => void act("on")}>
             <T>Try again</T>
           </Button>
         </Message>
+      ) : (
+        <Message
+          title={gt`Move Relay's private address?`}
+          lines={[
+            gt`Cloud apps need port 443, which Relay's own Tailscale address uses. It can move to port ${{ port: moveTo }} and stay private.`,
+            gt`Relay restarts, which interrupts running sessions. Devices that use the old address need the new one.`,
+          ]}
+        >
+          <Button disabled={pending} onClick={() => void move(moveTo)}>
+            {pending ? gt`Restarting…` : gt`Move and restart`}
+          </Button>
+        </Message>
       );
+    }
     case "error":
       return (
         <Message title={gt`Couldn't turn on the public address`} lines={[status.message]}>
@@ -177,18 +212,6 @@ function Message({
       </div>
       {children}
     </section>
-  );
-}
-
-export function NonStandardPortNote() {
-  return (
-    <p className="text-xs text-muted-foreground">
-      <T>
-        Port 443 is in use on this computer, so this address has a different port. Claude may not
-        accept it. If it doesn't, move Tailscale HTTPS to another port, then turn cloud apps off and
-        on.
-      </T>
-    </p>
   );
 }
 

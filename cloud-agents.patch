@@ -64,23 +64,18 @@ index 1685c429..35757917 100644
  });
  
 diff --git a/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx b/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
-index 09eb5442..d1dc88dc 100644
+index 09eb5442..a4bd7cdd 100644
 --- a/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
 +++ b/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
-@@ -59,6 +59,12 @@ import { RadioGroup } from "../ui/radio-group";
+@@ -59,6 +59,7 @@ import { RadioGroup } from "../ui/radio-group";
  import { Spinner } from "../ui/spinner";
  import { toastManager } from "../ui/toast";
  import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
-+import {
-+  CloudAgentsGate,
-+  hasCloudAgents,
-+  NonStandardPortNote,
-+  useCloudAgents,
-+} from "./CloudAgents";
++import { CloudAgentsGate, hasCloudAgents, useCloudAgents } from "./CloudAgents";
  import { afterFailedCheck, resolveMcpGate } from "./mcpGate";
  import { MCP_APPS, type McpApp, mcpHandoffAction, OTHER_MCP_APP_STEPS } from "./mcpApps";
  import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
-@@ -67,11 +73,16 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
+@@ -67,11 +68,16 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
    const { environment, label } = useAccessEnvironment(requested);
    const gt = useGT();
    const title = `${gt`Use T3 Code in another app (MCP)`} · ${label ?? "T3 Code"}`;
@@ -98,7 +93,7 @@ index 09eb5442..d1dc88dc 100644
          ) : (
            <>
              <WizardHeader title={title} />
-@@ -80,7 +91,7 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
+@@ -80,7 +86,7 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
                  title={
                    environment === null
                      ? gt`Connect to an environment first.`
@@ -107,7 +102,7 @@ index 09eb5442..d1dc88dc 100644
                  }
                />
              </WizardPanel>
-@@ -100,25 +111,67 @@ const HOSTED_APPROVAL_STEPS = [STEPS[0], STEPS[2]] as const;
+@@ -100,25 +106,64 @@ const HOSTED_APPROVAL_STEPS = [STEPS[0], STEPS[2]] as const;
  type Step = 0 | 1 | 2;
  type Choice = McpApp | "other";
  
@@ -142,7 +137,6 @@ index 09eb5442..d1dc88dc 100644
 +      gateScreen={<CloudAgentsGate name={environment.label} cloudAgents={cloudAgents} />}
 +      hostedApproval={false}
 +      levelOrder={SUPERVISED_LEVELS}
-+      note={status?.state === "on" && !status.standardPort ? <NonStandardPortNote /> : null}
 +    />
 +  );
 +}
@@ -157,7 +151,6 @@ index 09eb5442..d1dc88dc 100644
 +  gateScreen,
 +  hostedApproval,
 +  levelOrder,
-+  note,
 +}: WizardProps & {
 +  /** Null until the environment has a public address; `gateScreen` shows instead. */
 +  readonly mcpUrl: string | null;
@@ -165,7 +158,6 @@ index 09eb5442..d1dc88dc 100644
 +  /** The level is picked on the sign-in page, so the wizard neither asks for it nor needs a code. */
 +  readonly hostedApproval: boolean;
 +  readonly levelOrder: readonly AuthMcpClientAccess[];
-+  readonly note?: ReactNode;
  }) {
    const gt = useGT();
    const m = useMessages();
@@ -184,7 +176,7 @@ index 09eb5442..d1dc88dc 100644
    const steps = hostedApproval ? HOSTED_APPROVAL_STEPS : STEPS;
    const shownStep = hostedApproval && step === 2 ? 1 : step;
    const next = () => setStep(step === 0 ? (hostedApproval ? 2 : 1) : 2);
-@@ -139,8 +192,8 @@ function Wizard({
+@@ -139,8 +184,8 @@ function Wizard({
          ) : null}
        </WizardHeader>
        <WizardPanel>
@@ -195,29 +187,16 @@ index 09eb5442..d1dc88dc 100644
          ) : step === 0 ? (
            <AppStep choice={choice} onChoose={setChoice} />
          ) : step === 1 ? (
-@@ -167,12 +220,15 @@ function Wizard({
-             </RadioGroup>
-           </section>
+@@ -169,7 +214,7 @@ function Wizard({
          ) : choice !== null && (hostedApproval || access !== null) ? (
--          <ConnectStep
--            environment={environment}
+           <ConnectStep
+             environment={environment}
 -            mcpUrl={gate.gate.mcpUrl}
--            choice={choice}
--            access={hostedApproval ? null : access}
--          />
-+          <div className="space-y-4">
-+            <ConnectStep
-+              environment={environment}
-+              mcpUrl={mcpUrl}
-+              choice={choice}
-+              access={hostedApproval ? null : access}
-+            />
-+            {note}
-+          </div>
-         ) : null}
-       </WizardPanel>
-       {open ? (
-@@ -207,6 +263,9 @@ const DEFAULT_LEVELS: readonly AuthMcpClientAccess[] = [
++            mcpUrl={mcpUrl}
+             choice={choice}
+             access={hostedApproval ? null : access}
+           />
+@@ -207,6 +252,9 @@ const DEFAULT_LEVELS: readonly AuthMcpClientAccess[] = [
    "read-only",
  ];
  

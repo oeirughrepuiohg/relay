@@ -205,7 +205,7 @@ function fakeTailscale(
         }),
       };
     }
-    if (args[0] === "serve") {
+    if (args[0] === "serve" && args[1] === "status") {
       const entries = Object.entries(routes);
       return {
         code: 0,
@@ -279,7 +279,7 @@ describe("cloud agents", () => {
   it("publishes the gateway on 443 and removes it when turned off", async () => {
     const tailscale = fakeTailscale();
     const agents = make(tailscale.run);
-    const on = { state: "on", mcpUrl: `https://${HOST}/mcp`, standardPort: true };
+    const on = { state: "on", mcpUrl: `https://${HOST}/mcp` };
     expect(await agents.turnOn()).toEqual(on);
     expect(tailscale.routes[443]).toEqual({ target: "http://127.0.0.1:5000", funnel: true });
     expect(await agents.status()).toEqual(on);
@@ -289,22 +289,48 @@ describe("cloud agents", () => {
     expect(open.size).toBe(0);
   });
 
-  it("never makes a port public that already serves something privately", async () => {
-    const mine = { target: "http://127.0.0.1:3773", funnel: false };
-    const tailscale = fakeTailscale({ 443: mine });
-    const agents = make(tailscale.run);
-    expect(await agents.turnOn()).toEqual({
-      state: "on",
-      mcpUrl: `https://${HOST}:8443/mcp`,
-      standardPort: false,
-    });
-    await agents.turnOff();
-    expect(tailscale.routes).toEqual({ 443: mine });
+  const privateRoute = (port = 3773) => ({ target: `http://127.0.0.1:${port}`, funnel: false });
 
-    const full = fakeTailscale({ 443: mine, 8443: mine, 10000: mine });
-    expect(await make(full.run).turnOn()).toEqual({ state: "ports-taken" });
-    expect(full.commands).toEqual([]);
+  it("never makes another program's port public", async () => {
+    const tailscale = fakeTailscale({ 443: privateRoute(9999) });
+    const agents = make(tailscale.run);
+    expect(await agents.turnOn()).toEqual({ state: "port-taken", moveTo: null });
+    expect(await agents.move()).toEqual({ state: "port-taken", moveTo: null });
+    expect(tailscale.commands).toEqual([]);
+    delete tailscale.routes[443];
+    expect(await agents.status()).toMatchObject({ state: "on" });
   });
+
+  it("leaves Relay's private address alone until the person agrees to move it", async () => {
+    const tailscale = fakeTailscale({ 443: privateRoute(), 8444: privateRoute(9999) });
+    const agents = make(tailscale.run);
+    expect(await agents.turnOn()).toEqual({ state: "port-taken", moveTo: 8445 });
+    expect(await agents.status()).toEqual({ state: "port-taken", moveTo: 8445 });
+    expect(await agents.turnOff()).toEqual({ state: "off" });
+    expect(await agents.status()).toEqual({ state: "off" });
+    // Declined: a later start that finds the port briefly empty must not take it.
+    delete tailscale.routes[443];
+    expect(await make(tailscale.run).status()).toEqual({ state: "off" });
+    expect(tailscale.commands).toEqual([]);
+  });
+
+  it.each([true, false])(
+    "takes 443 after the move restarts Relay (old route left behind: %s)",
+    async (leftBehind) => {
+      const tailscale = fakeTailscale({ 443: privateRoute() });
+      const before = make(tailscale.run);
+      await before.turnOn();
+      expect(await before.move()).toEqual({ state: "port-taken", moveTo: 8444 });
+      expect(tailscale.commands).toEqual([]);
+      await before.stop();
+      if (!leftBehind) delete tailscale.routes[443];
+      tailscale.routes[8444] = privateRoute();
+      expect(await make(tailscale.run).status()).toMatchObject({ state: "on" });
+      expect(tailscale.routes[443]!.funnel).toBe(true);
+      expect(tailscale.routes[8444]).toEqual(privateRoute());
+      expect(JSON.parse(await readFile(configPath, "utf8")).moving).toBeUndefined();
+    },
+  );
 
   it("continues by itself once an admin allows Funnel or Tailscale connects", async () => {
     const tailscale = fakeTailscale({}, { allowed: false, running: false });
@@ -346,7 +372,7 @@ describe("cloud agents", () => {
   it("replaces its own route after a crash, and leaves a route someone else put there", async () => {
     const tailscale = fakeTailscale();
     await make(tailscale.run).turnOn();
-    expect(await make(tailscale.run).status()).toMatchObject({ standardPort: true });
+    expect(await make(tailscale.run).status()).toMatchObject({ state: "on" });
     expect(tailscale.routes[443]!.target).toBe("http://127.0.0.1:5001");
 
     const theirs = { target: "http://127.0.0.1:9999", funnel: false };

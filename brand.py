@@ -13,7 +13,7 @@ for directory in ("apps/server/src/config.ts", "apps/web/src", "apps/desktop/src
         if p.suffix not in (".ts", ".tsx", ".html", ".webmanifest", ".json", ".jsx", ".nsh"):
             continue
         s = p.read_text()
-        result = s.replace("T3 Code", "Relay").replace("T3-Code-", "Relay-")
+        result = s.replace("T3 Code", "Relay").replace("T3%20Code", "Relay").replace("T3-Code-", "Relay-")
         if p.name == "DesktopEnvironment.ts":
             result = result.replace('"com.t3tools.t3code', '"io.github.oeirughrepuiohg.relay')
         if p.name == "build-desktop-artifact.ts":
