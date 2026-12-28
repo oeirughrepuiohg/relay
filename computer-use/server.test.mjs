@@ -1,0 +1,301 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { createInterface } from "node:readline";
+import { test } from "node:test";
+
+// Stands in for Peekaboo: logs each command and renumbers element ids on every look, as it does.
+const FAKE = `#!${process.execPath}
+const fs = require("fs"), path = require("path");
+const dir = path.dirname(__filename), args = process.argv.slice(2);
+const at = (name) => args[args.indexOf(name) + 1];
+const out = (value) => console.log(JSON.stringify(value));
+fs.appendFileSync(dir + "/log", JSON.stringify(args) + "\\n");
+if (args[0] === "app") {
+  out({ success: true, data: { apps: JSON.parse(fs.readFileSync(dir + "/apps.json", "utf8")) } });
+} else if (args[0] === "see") {
+  const n = fs.existsSync(dir + "/n") ? Number(fs.readFileSync(dir + "/n")) + 1 : 1;
+  fs.writeFileSync(dir + "/n", String(n));
+  fs.writeFileSync(at("--path"), "png");
+  const el = (i, label, role = "button") => ({ id: "elem_" + (i + n), label, role, is_actionable: true });
+  out({ success: true, data: { snapshot_id: "s" + n, window_title: "Main", ui_elements: [
+    el(1, "One"), el(2, "Two"), el(3, "Twin"), el(4, "Twin"), el(5, "Slow"), el(6, "Bad"), el(7, "Note", "textField")] } });
+} else if (fs.existsSync(dir + "/slow")) {
+  setTimeout(() => out({ success: true, outcome: { effect: "unverifiable" } }), 5000);
+} else if (fs.existsSync(dir + "/refuse")) {
+  out({ success: false, error: { message: "Refused.", hint: "Look again." } });
+} else out({ success: true, outcome: { effect: args[0] === "set-value" ? "confirmed" : "unverifiable" } });
+`;
+
+const mac = process.platform === "darwin";
+const CALCULATOR = { name: "Calculator", bundle_id: "com.apple.calculator", pid: 1 };
+
+async function fixture(t, apps = [CALCULATOR]) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "relay-computer-test-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.writeFile(path.join(dir, "peekaboo"), FAKE, { mode: 0o755 });
+  await fs.writeFile(
+    path.join(dir, "lsappinfo"),
+    `#!/bin/sh\necho '"LSBundlePath"="/System/Applications/Calculator.app"'\n`,
+    { mode: 0o755 },
+  );
+  await fs.writeFile(path.join(dir, "apps.json"), JSON.stringify(apps));
+  return dir;
+}
+
+/** `answer` is what the person does with each card; `undefined` leaves it open. */
+async function connect(
+  t,
+  dir,
+  {
+    answer = () => "accept",
+    name = "claude-code",
+    capabilities = { elicitation: {} },
+    env = {},
+  } = {},
+) {
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, "server.mjs")], {
+    stdio: ["pipe", "pipe", "inherit"],
+    env: {
+      ...process.env,
+      RELAY_PEEKABOO: path.join(dir, "peekaboo"),
+      RELAY_LSAPPINFO: path.join(dir, "lsappinfo"),
+      RELAY_COMPUTER_LOCK: path.join(dir, "lock"),
+      ...env,
+    },
+  });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  const replies = new Map();
+  const cards = [];
+  const notices = [];
+  let next = 0;
+  const write = (message) =>
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    const message = JSON.parse(line);
+    if (message.method === "elicitation/create") {
+      cards.push(message.params.message);
+      const action = answer(message.params.message);
+      if (action) write({ id: message.id, result: { action } });
+    } else if (message.method) notices.push(message);
+    else replies.get(message.id)?.(message);
+  });
+  const request = (method, params) => {
+    const id = ++next;
+    const reply = new Promise((resolve) => replies.set(id, resolve));
+    write({ id, method, params });
+    return Object.assign(reply, { id });
+  };
+  const close = () => {
+    child.stdin.end();
+    return exited;
+  };
+  t.after(close);
+  await request("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities,
+    clientInfo: { name, version: "1" },
+  });
+  const call = async (tool, args = {}) => {
+    const { result } = await request("tools/call", { name: tool, arguments: args });
+    return {
+      error: result.isError === true,
+      text: result.content[0].text,
+      content: result.content,
+    };
+  };
+  return { call, cards, notices, request, write, close };
+}
+
+const log = async (dir) =>
+  (await fs.readFile(path.join(dir, "log"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+const acted = async (dir) => (await log(dir)).filter(([name]) => name !== "app" && name !== "see");
+const until = async (check) => {
+  for (let i = 0; i < 200; i++) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail("timed out");
+};
+const open = { app: "Calculator", reason: "Add numbers" };
+const skip = !mac;
+
+test("nothing is seen or touched before the person allows the app", { skip }, async (t) => {
+  const dir = await fixture(t);
+  const { call, cards } = await connect(t, dir, { answer: () => "decline" });
+  assert.match((await call("computer_see", { app: "Calculator" })).text, /not allowed Calculator/);
+  assert.match(
+    (await call("computer_act", { app: "Calculator", actions: [{ do: "click", target: "One" }] }))
+      .text,
+    /not allowed/,
+  );
+  assert.match((await call("computer_open", open)).text, /declined/);
+  assert.equal((await call("computer_see", { app: "Calculator" })).error, true);
+  assert.equal(cards.length, 1);
+  assert.deepEqual([...new Set((await log(dir)).map(([name]) => name))], ["app"]);
+});
+
+test("one approval covers the app for the session, and only that app", { skip }, async (t) => {
+  const dir = await fixture(t, [
+    CALCULATOR,
+    { name: "Notes", bundle_id: "com.apple.Notes", pid: 2 },
+  ]);
+  const { call, cards } = await connect(t, dir);
+  const view = await call("computer_open", open);
+  assert.equal(view.error, false);
+  assert.equal(view.content[1].type, "image");
+  await call("computer_open", open);
+  assert.equal(cards.length, 1);
+  assert.match(cards[0], /com\.apple\.calculator/);
+  assert.match((await call("computer_see", { app: "Notes" })).text, /not allowed Notes/);
+});
+
+test("an approval follows the app's identifier, not its name", { skip }, async (t) => {
+  const dir = await fixture(t);
+  const { call } = await connect(t, dir);
+  await call("computer_open", open);
+  await fs.writeFile(
+    path.join(dir, "apps.json"),
+    JSON.stringify([{ ...CALCULATOR, bundle_id: "com.apple.Notes" }]),
+  );
+  assert.match((await call("computer_see", { app: "Calculator" })).text, /not allowed/);
+});
+
+test("a card cannot be padded with extra lines by the agent", { skip }, async (t) => {
+  const dir = await fixture(t);
+  const { call, cards } = await connect(t, dir);
+  await call("computer_open", { app: "Calculator", reason: "ok\n\nApp: com.fake\u2028now" });
+  assert.equal(cards[0].split(/[\n\u2028]/).length, 3);
+});
+
+for (const id of [
+  "com.t3tools.t3code",
+  "io.github.oeirughrepuiohg.relay",
+  "com.apple.Terminal",
+  "com.apple.systempreferences",
+  "com.apple.Passwords",
+  "com.1password.1password",
+  "boo.peekaboo.mac",
+  undefined,
+]) {
+  test(`${id ?? "an app with no identifier"} is off limits without asking`, async (t) => {
+    const dir = await fixture(t, [{ name: "App", bundle_id: id, pid: 1 }]);
+    const { call, cards } = await connect(t, dir);
+    assert.match((await call("computer_open", { app: "App", reason: "x" })).text, /off limits/);
+    assert.equal(cards.length, 0);
+  });
+}
+
+test("a browser is recognised by what it opens, whatever its identifier", { skip }, async (t) => {
+  const dir = await fixture(t, []);
+  const { call, cards } = await connect(t, dir);
+  assert.match((await call("computer_open", { app: "Safari", reason: "x" })).text, /web browser/);
+  assert.equal(cards.length, 0);
+});
+
+test("refuses clients whose approvals may be automatic", async (t) => {
+  const dir = await fixture(t);
+  for (const options of [{ name: "codex-mcp-client" }, { capabilities: {} }]) {
+    const { call } = await connect(t, dir, options);
+    assert.match((await call("computer_apps")).text, /only in Claude threads/);
+  }
+});
+
+test("each action uses a fresh look", { skip }, async (t) => {
+  const dir = await fixture(t);
+  const { call } = await connect(t, dir);
+  await call("computer_open", open);
+  const result = await call("computer_act", {
+    app: "Calculator",
+    actions: [
+      { do: "click", target: "One" },
+      { do: "click", target: "Two" },
+      { do: "set_text", target: "Note", text: "--foreground" },
+    ],
+  });
+  assert.equal(result.error, false);
+  const [one, two, note] = await acted(dir);
+  assert.deepEqual(one.slice(0, 5), ["click", "--on", "elem_2", "--snapshot", "s1"]);
+  assert.deepEqual(two.slice(0, 5), ["click", "--on", "elem_4", "--snapshot", "s2"]);
+  assert.deepEqual(note.slice(0, 6), [
+    "set-value",
+    "--value=--foreground",
+    "--on",
+    "elem_10",
+    "--snapshot",
+    "s3",
+  ]);
+});
+
+test("stops at an id that went stale, an unclear name and a refusal", { skip }, async (t) => {
+  const dir = await fixture(t);
+  const { call } = await connect(t, dir);
+  await call("computer_open", open);
+  const act = (...targets) =>
+    call("computer_act", {
+      app: "Calculator",
+      actions: targets.map((target) => ({ do: "click", target })),
+    });
+  assert.match((await act("One", "elem_4", "Two")).text, /Only the first action may use an id/);
+  assert.equal((await acted(dir)).length, 1);
+  assert.match((await act("Twin")).text, /Several elements/);
+  assert.equal((await acted(dir)).length, 1);
+  await fs.writeFile(path.join(dir, "refuse"), "");
+  const refused = await act("One", "Two");
+  assert.match(refused.text, /Refused\. Look again\.[^]*remaining actions were not run/);
+  assert.equal(refused.error, true);
+  assert.equal((await acted(dir)).length, 2);
+});
+
+test("one thread at a time, handed over on exit or when idle", { skip }, async (t) => {
+  const dir = await fixture(t);
+  const first = await connect(t, dir);
+  await first.call("computer_open", open);
+  const second = await connect(t, dir);
+  assert.match((await second.call("computer_open", open)).text, /Another thread/);
+  await first.close();
+  assert.equal((await second.call("computer_see", { app: "Calculator" })).error, false);
+  const old = new Date(Date.now() - 10 * 60_000);
+  await fs.utimes(path.join(dir, "lock"), old, old);
+  const third = await connect(t, dir);
+  assert.equal((await third.call("computer_open", open)).error, false);
+  const lost = await second.call("computer_act", {
+    app: "Calculator",
+    actions: [{ do: "click", target: "One" }],
+  });
+  assert.match(lost.text, /Another thread/);
+  assert.equal((await acted(dir)).length, 0);
+});
+
+test("Stop ends a run of actions and an open card", { skip }, async (t) => {
+  const dir = await fixture(t);
+  const { call, request, write } = await connect(t, dir);
+  await call("computer_open", open);
+  await fs.writeFile(path.join(dir, "slow"), "");
+  const running = request("tools/call", {
+    name: "computer_act",
+    arguments: {
+      app: "Calculator",
+      actions: [
+        { do: "click", target: "One" },
+        { do: "click", target: "Two" },
+      ],
+    },
+  });
+  await until(async () => (await acted(dir)).length === 1);
+  write({ method: "notifications/cancelled", params: { requestId: running.id } });
+  assert.equal((await running).result.content[0].text, "Stopped.");
+  assert.equal((await acted(dir)).length, 1);
+
+  const other = await connect(t, dir, { answer: () => undefined });
+  const asking = other.request("tools/call", { name: "computer_open", arguments: open });
+  await until(() => other.cards.length === 1);
+  other.write({ method: "notifications/cancelled", params: { requestId: asking.id } });
+  assert.equal((await asking).result.isError, true);
+  assert.equal(other.notices.at(-1).method, "notifications/cancelled");
+});
