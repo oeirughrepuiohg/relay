@@ -62,9 +62,10 @@ Cloud agents such as Claude can list, read, start and message your sessions. Thi
 1. Turn on **Cloud apps** in **Settings → Machines → Server & Routes**. The first time, a Tailscale admin approves public addresses in the browser, and Linux may ask for your password.
 2. Choose the app and what it may do, then follow the steps to connect it. **Read only** can't change anything. **Supervised** can also message and start sessions, which ask you before risky steps.
 
-Claude Duet works with the connectors in your Claude account. Anthropic doesn't say whether that includes custom ones such as this.
+Claude Duet can use it too, once it's connected in your Claude account.
 
 - **What is public:** only the agent tools and their sign-in, through Tailscale Funnel. The rest of Relay stays private, and every app needs a one-time code from you. The computer's Tailscale name becomes public.
+- **Linked computers:** an app also reaches computers this one is linked to, with no more access than you gave the app or the link. Setup lists them.
 - **When it works:** while Relay is open and the computer is awake. Quitting Relay takes the address down.
 - **Port 443:** Claude only connects on port 443. If Relay's own Tailscale HTTPS address is there, Relay offers to move it to another port and restart. Devices that use the old address then need the new one. If another program uses the port, Relay leaves it alone and asks you to move it.
 - **Removing an app:** revoke it in **Settings → Sharing & access**. Turning Cloud apps off closes the address for all of them.
