@@ -10,14 +10,25 @@ Unofficial desktop fork of [T3 Code](https://github.com/pingdotgg/t3code). Indep
 
 ## What’s different from T3 Code?
 
-- Expand an edit in chat to see changed lines, even when only a saved checkpoint is available.
-- See lines added/removed per thread in the sidebar.
-- Discover computers on your Tailscale network automatically and manage connections and agent access in [Machines](#machines).
-- Check machine status from the menu bar or system tray, and open alerts directly into a troubleshooting thread.
-- Let Claude and other cloud agents see and message your sessions, [without a T3 account](#cloud-apps).
-- Sync themes and light/dark mode across machines via the [optional hub](#optional-hub-service).
-- Claude no longer waits on a stuck MCP tool or a long subagent: after two minutes it moves to the background and Claude carries on. Set `CLAUDE_AUTO_BACKGROUND_TASKS` to `0` in Claude's provider environment variables to turn this off.
-- Automatic telemetry and crash reporting to T3 are disabled.
+**See what a thread changed.** Line counts sit next to each thread, and edits in chat expand to the changed lines, even when only a saved checkpoint is available.
+
+![A thread with an edit expanded in chat, and lines added and removed next to each thread in the sidebar](docs/edits.png)
+
+**Watch your other computers.** Relay finds machines on your Tailscale network, shows their status in the app, menu bar or system tray, and can start a thread to investigate an alert. See [Machines](#machines).
+
+![The Machines settings page with disk and memory alerts and an Investigate button](docs/machines.png)
+
+**Let cloud agents in, without a T3 account.** Claude and other cloud agents you approve can see and message your sessions. See [Cloud apps](#cloud-apps).
+
+![The Cloud apps switch turned on, with the address apps connect to](docs/cloud-apps.png)
+
+Also:
+
+- Themes and light/dark mode can sync across machines through the [optional hub](#optional-hub-service).
+- Claude no longer waits on a stuck MCP tool or a long subagent. After two minutes it moves to the background and Claude carries on. Set `CLAUDE_AUTO_BACKGROUND_TASKS=0` in Claude’s provider environment variables to turn this off.
+- Nothing is reported to T3: telemetry, analytics, crash reports, connection tracing and agent feedback are off, even when sharing settings with T3 Code. Local diagnostics export and your own OpenTelemetry setup still work.
+
+Screenshots use demo data.
 
 ## Downloads
 
@@ -36,11 +47,7 @@ Quit other desktop instances before starting Relay. They may share settings and 
 - **Windows** — Unsigned installer (may trigger SmartScreen). Uses the native Windows backend and omits the bundled WSL Linux runtime.
 - **Debian / Ubuntu** — Install with `sudo apt install ./Relay-VERSION-ARCH.deb`. Nightly updates install in-app.
 - **AppImage** — Keep the file writable for nightly updates.
-- **macOS** — Not notarized by Apple. Use the optional Relay installer for in-app updates, or update manually. When prompted, allow access to **t3code Safe Storage** so your saved environments load. If you decline, quit Relay before adding connections to avoid losing the existing list.
-
-## Privacy
-
-Automatic telemetry, analytics, crash reporting, connection tracing, and agent feedback to T3 are disabled, even when sharing config storage with T3 Code. Local diagnostics export and optional user-configured OpenTelemetry remain available.
+- **macOS** — Not notarized by Apple, so update by downloading the new package. When prompted, allow access to **t3code Safe Storage** so your saved environments load. If you decline, quit Relay before adding connections to avoid losing the existing list.
 
 ## Machines
 
@@ -48,14 +55,12 @@ When Tailscale is running, Relay discovers computers and servers on your tailnet
 
 - **Connect all online** installs or starts remote servers using your local SSH credentials (you can review and deselect machines first).
 - **Pair device** creates a one-time link for a phone or browser. To pair this desktop, enable **Tailscale HTTPS** or **Network access** in **Server & Routes** first.
-- **Agent links** grants agents on one machine access to others, with optional reverse links.
+- **Agent links** grants agents on one machine access to others, with optional reverse links. If a linked computer’s address changes, **Update link** on its row keeps the link and its access.
 - **Monitoring match** (in **Server & Routes**) lets you fix an automatic match manually if a machine maps to the wrong environment.
 - **Investigate** starts a thread with the alert and machine readings included, and asks the agent to diagnose without changing anything. You choose the model and permissions.
 - **Dismiss** hides an alert in the Machines tab and the sidebar on this device. It comes back if the problem clears and returns or becomes critical, and **Show dismissed alerts** brings it back sooner.
 
 ### Optional hub service
-
-If a linked computer's address changes, choose **Update link** on its row. It keeps the link and its access instead of making you forget it and link again.
 
 Machines works without a server. For alerts while your desktops are closed, health readings, theme sync or an MCP machine registry, open **Settings → Machines → Set up hub** in Relay to scan your tailnet, connect to an existing hub, or host one on any always-on macOS, Linux, or Windows computer. See the [Relay Machines hub guide](machines/service/README.md) for standalone CLI and Docker setup.
 
