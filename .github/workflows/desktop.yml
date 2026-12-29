@@ -26,7 +26,8 @@ jobs:
       - run: vp install --frozen-lockfile
       - run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
       - run: vp run --filter @t3tools/desktop ensure:electron
-      - run: python3 overlay/tree.py check .
+      # Left in the source folder, Relay's own files would be type checked as part of it.
+      - run: mv overlay "$RUNNER_TEMP/overlay" && python3 "$RUNNER_TEMP/overlay/tree.py" check .
   # These tests skip themselves on Linux and need nothing installed.
   check-mac:
     runs-on: macos-26
