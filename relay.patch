@@ -925,7 +925,7 @@ index ae88ce8274..c32c7dc7da 100644
      let runningAgents = 0;
      let releaseAgent!: () => void;
 diff --git a/apps/desktop/src/window/QuitHold.ts b/apps/desktop/src/window/QuitHold.ts
-index 26bff2087974f662d673faa9e21bba979ba4e6b9..ae5b426f9d0733e13f371d5be2672dc5ac698451 100644
+index 26bff2087974f662d673faa9e21bba979ba4e6b9..e23404ec90ac1f4eee6b7318d88a2222b47f78b3 100644
 --- a/apps/desktop/src/window/QuitHold.ts
 +++ b/apps/desktop/src/window/QuitHold.ts
 @@ -1,10 +1,10 @@
@@ -958,7 +958,17 @@ index 26bff2087974f662d673faa9e21bba979ba4e6b9..ae5b426f9d0733e13f371d5be2672dc5
    let holding = false;
    let mode: QuitConfirmationMode | undefined;
    let notified = false;
-@@ -60,6 +63,11 @@ export function makeQuitShortcutHandler(
+@@ -47,6 +50,9 @@ export function makeQuitShortcutHandler(
+   let quitOnRelease = false;
+   let heldSince = 0;
+   let isStillHeld = () => false;
++  // What is known about the current press: seen down by the system, and let go of.
++  let seenHeld = false;
++  let released = false;
+   let lastPressAt: number | undefined;
+   let lastRepeatAt = 0;
+   let repeatCadenceMs = 0;
+@@ -60,6 +66,11 @@ export function makeQuitShortcutHandler(
      }
    };
  
@@ -970,7 +980,7 @@ index 26bff2087974f662d673faa9e21bba979ba4e6b9..ae5b426f9d0733e13f371d5be2672dc5
    const release = (cancelPendingMode = true, keepDoublePressHint = false) => {
      if (cancelPendingMode) generation += 1;
      if (!holding && !notified) return;
-@@ -73,6 +81,7 @@ export function makeQuitShortcutHandler(
+@@ -73,6 +84,7 @@ export function makeQuitShortcutHandler(
  
      mode = undefined;
      clearWatchdog();
@@ -978,17 +988,20 @@ index 26bff2087974f662d673faa9e21bba979ba4e6b9..ae5b426f9d0733e13f371d5be2672dc5
      if (notified) {
        notified = false;
        options.notify({ state: "up" });
-@@ -97,8 +106,19 @@ export function makeQuitShortcutHandler(
+@@ -97,8 +109,22 @@ export function makeQuitShortcutHandler(
      }, quietPeriodMs);
    };
  
 +  // Ends the hint as soon as the key is let go, instead of when the hold time is up.
 +  const watchForRelease = () => {
 +    // Only a hold the system has reported can end: an unreadable keyboard never reports one.
-+    let seenHeld = isStillHeld();
++    seenHeld = isStillHeld();
 +    releasePoll = setInterval(() => {
 +      if (isStillHeld()) seenHeld = true;
-+      else if (seenHeld) release(false);
++      else if (seenHeld) {
++        released = true;
++        release(false);
++      }
 +    }, QUIT_HOLD_RELEASE_POLL_MS);
 +  };
 +
@@ -998,7 +1011,47 @@ index 26bff2087974f662d673faa9e21bba979ba4e6b9..ae5b426f9d0733e13f371d5be2672dc5
      quitOnRelease = true;
      options.concealWindow();
      quitAfterQuietPeriod();
-@@ -227,6 +247,7 @@ export function makeQuitShortcutHandler(
+@@ -119,6 +145,7 @@ export function makeQuitShortcutHandler(
+         altKey: input.alt,
+       }).has("q");
+     if (input.type === "keyUp") {
++      if (isQ || key === modifierKey) released = true;
+       if (isQ) {
+         const shouldQuit = quitOnRelease;
+         release(false, true);
+@@ -177,6 +204,8 @@ export function makeQuitShortcutHandler(
+     const now = performance.now();
+     const previousPressAt = lastPressAt;
+     const previousMode = mode;
++    // Repeats macOS doesn't flag must not pass for a second press.
++    const wasReleased = released || (seenHeld && !isStillHeld());
+     const isDoublePress =
+       previousPressAt !== undefined && now - previousPressAt <= QUIT_DOUBLE_PRESS_MS;
+     lastPressAt = now;
+@@ -191,6 +220,8 @@ export function makeQuitShortcutHandler(
+     const pressGeneration = generation;
+     holding = true;
+     heldSince = now;
++    seenHeld = false;
++    released = false;
+     isStillHeld = options.watchKeyHold?.() ?? (() => false);
+     void options.getMode().then(
+       (resolvedMode) => {
+@@ -216,6 +247,13 @@ export function makeQuitShortcutHandler(
+           return;
+         }
+ 
++        // Two quick presses also quit in hold mode. Like a full hold, this waits for the release.
++        if (isDoublePress && wasReleased) {
++          holding = true;
++          completeHold();
++          return;
++        }
++
+         if (!holding) return;
+ 
+         mode = resolvedMode;
+@@ -227,6 +265,7 @@ export function makeQuitShortcutHandler(
            if (isStillHeld()) completeHold();
            else watchdog = setTimeout(release, QUIT_HOLD_RELEASE_GRACE_MS);
          }, QUIT_HOLD_DURATION_MS);
@@ -1153,13 +1206,69 @@ index add08efd3b..a3256ecbe3 100644
    | { readonly state: "down"; readonly mode: Exclude<QuitConfirmationMode, "direct"> }
    | { readonly state: "up" };
 diff --git a/apps/desktop/src/window/QuitHold.test.ts b/apps/desktop/src/window/QuitHold.test.ts
-index e239c5bdf8b38198d2c3f991c0ddec27999afe6a..8822570bd5f4f3968bd44b52dd1555025dab607a 100644
+index e239c5bdf8b38198d2c3f991c0ddec27999afe6a..d9e56ef9862f035c653d66590ccee473faba7429 100644
 --- a/apps/desktop/src/window/QuitHold.test.ts
 +++ b/apps/desktop/src/window/QuitHold.test.ts
-@@ -144,6 +144,19 @@ describe("makeQuitShortcutHandler", () => {
-     expect(harness.quit).not.toHaveBeenCalled();
+@@ -26,6 +26,7 @@ function makeInput(overrides: Partial<QuitHoldKeyInput>): QuitHoldKeyInput {
+ function makeHarness(options?: {
+   mode?: QuitConfirmationMode;
+   platform?: NodeJS.Platform;
++  readable?: boolean;
+   getMode?: () => Promise<QuitConfirmationMode>;
+ }) {
+   const notifications: Array<QuitShortcutHintEvent> = [];
+@@ -42,7 +43,8 @@ function makeHarness(options?: {
+     getMode: options?.getMode ?? (() => Promise.resolve(options?.mode ?? "hold")),
+     watchKeyHold: () => {
+       const { releases } = keyboard;
+-      return () => keyboard.down && keyboard.releases === releases;
++      return () =>
++        options?.readable !== false && keyboard.down && keyboard.releases === releases;
+     },
+     notify: (event) => notifications.push(event),
+     concealWindow,
+@@ -133,14 +135,53 @@ describe("makeQuitShortcutHandler", () => {
+     expect(harness.notifications).toEqual([]);
    });
  
+-  it("does not quit on a quick second press in hold mode", async () => {
++  it("quits on a quick second press in hold mode, once it is released", async () => {
+     const harness = makeHarness({ mode: "hold" });
+     await harness.send(makeInput({}));
+     await harness.send(makeInput({ type: "keyUp" }));
+     vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS - 100);
+     await harness.send(makeInput({}));
++    expect(harness.concealWindow).toHaveBeenCalledTimes(1);
++    expect(harness.quit).not.toHaveBeenCalled();
++
+     await harness.send(makeInput({ type: "keyUp" }));
++    expect(harness.quit).toHaveBeenCalledTimes(1);
++  });
+ 
++  it("quits on two quick presses while Command stays down", async () => {
++    const harness = makeHarness({ mode: "hold" });
++    await harness.send(makeInput({}));
++    await vi.advanceTimersByTimeAsync(100);
++    harness.releaseUnseen();
++    await vi.advanceTimersByTimeAsync(100);
++    await harness.send(makeInput({}));
++    harness.releaseUnseen();
++    await vi.advanceTimersByTimeAsync(QUIT_HOLD_DURATION_MS);
++
++    expect(harness.quit).toHaveBeenCalledTimes(1);
++  });
++
++  it("does not take an unflagged repeat for a second press when keys can't be read", async () => {
++    const harness = makeHarness({ mode: "hold", readable: false });
++    await harness.send(makeInput({}));
++    await vi.advanceTimersByTimeAsync(QUIT_DOUBLE_PRESS_MS - 100);
++    await harness.send(makeInput({}));
++    await vi.advanceTimersByTimeAsync(QUIT_HOLD_DURATION_MS * 3);
++
++    expect(harness.concealWindow).not.toHaveBeenCalled();
++    expect(harness.quit).not.toHaveBeenCalled();
++  });
++
 +  it("ends the hint as soon as a release that macOS drops is seen", async () => {
 +    const harness = makeHarness({ mode: "hold" });
 +    await harness.send(makeInput({}));
@@ -1170,9 +1279,22 @@ index e239c5bdf8b38198d2c3f991c0ddec27999afe6a..8822570bd5f4f3968bd44b52dd155502
 +
 +    expect(harness.notifications.at(-1)).toEqual({ state: "up" });
 +    await vi.advanceTimersByTimeAsync(QUIT_HOLD_DURATION_MS * 3);
-+    expect(harness.quit).not.toHaveBeenCalled();
-+  });
-+
-   it("quits after a full hold when macOS sends no key repeats", async () => {
+     expect(harness.quit).not.toHaveBeenCalled();
+   });
+ 
+@@ -164,13 +205,13 @@ describe("makeQuitShortcutHandler", () => {
+     expect(harness.quit).toHaveBeenCalledTimes(1);
+   });
+ 
+-  it("does not quit after quick presses whose releases macOS drops", async () => {
++  it("does not add up separate presses whose releases macOS drops into a hold", async () => {
      const harness = makeHarness({ mode: "hold" });
-     await harness.send(makeInput({}));
+     for (let press = 0; press < 20; press += 1) {
+       await harness.send(makeInput({}));
+       await vi.advanceTimersByTimeAsync(50);
+       harness.releaseUnseen();
+-      await vi.advanceTimersByTimeAsync(50);
++      await vi.advanceTimersByTimeAsync(QUIT_DOUBLE_PRESS_MS);
+     }
+     await vi.advanceTimersByTimeAsync(QUIT_HOLD_DURATION_MS * 3);
+ 
