@@ -3,9 +3,18 @@ from pathlib import Path
 import re
 import shutil
 
+from translations import keep_translations
+
 RELAY_WORDMARK_PATH = "M18 92 54 38H74L38 92ZM48 92 68 61H91L80 78 95 92H71L65 86 61 92ZM104 47A10 10 0 1 1 84 47A10 10 0 1 1 104 47Z"
 
+
+def brand(text):
+    return text.replace("T3 Code", "Relay").replace("T3%20Code", "Relay").replace("T3-Code-", "Relay-")
+
+
 root = Path(__file__).parent
+for app in ("apps/web", "apps/desktop"):
+    keep_translations(app, brand)
 for directory in ("apps/server/src/config.ts", "apps/web/src", "apps/desktop/src", "apps/web/public", "apps/web/index.html",
                   "apps/desktop/resources/installer.nsh", "scripts/build-desktop-artifact.ts"):
     base = Path(directory)
@@ -13,7 +22,7 @@ for directory in ("apps/server/src/config.ts", "apps/web/src", "apps/desktop/src
         if p.suffix not in (".ts", ".tsx", ".html", ".webmanifest", ".json", ".jsx", ".nsh"):
             continue
         s = p.read_text()
-        result = s.replace("T3 Code", "Relay").replace("T3%20Code", "Relay").replace("T3-Code-", "Relay-")
+        result = brand(s)
         if p.name == "DesktopEnvironment.ts":
             result = result.replace('"com.t3tools.t3code', '"io.github.oeirughrepuiohg.relay')
         if p.name == "build-desktop-artifact.ts":
