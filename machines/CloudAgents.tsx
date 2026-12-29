@@ -290,7 +290,7 @@ export function CloudAgentsRow({ onConnect }: { readonly onConnect: () => void }
       {...setting("cloud-agents")}
       description={
         status?.state === "on"
-          ? gt`Apps you approve can reach this computer at ${{ url: status.mcpUrl }} while Relay is open.`
+          ? gt`Apps you approve can use this computer while Relay is open.`
           : on
             ? gt`Setup isn't finished.`
             : gt`Let apps like Claude see and message your sessions from the cloud.`

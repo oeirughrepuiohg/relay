@@ -4,6 +4,8 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 import { MachinesUnifiedView } from "./MachineConnections";
+import { LocalServerSection, MachinesPage } from "./MachinesPage";
+import { SettingsRow } from "./settingsLayout";
 import { useState } from "react";
 import { useEnvironments } from "~/state/environments";
 import * as DateTime from "effect/DateTime";
@@ -42,6 +44,7 @@ function Machines({
       )}
       topologyView={null}
       localServerContent={<span>Network access</span>}
+      localServerAdvanced={<span>Tailscale row</span>}
       isPrimaryReachableRemotely={false}
       localSharing={{
         servedByEnvironment: true,
@@ -74,6 +77,7 @@ vi.mock("./accessEnvironments", async () => ({
   ]),
 }));
 
+vi.mock("./SharedThreadsSettings", () => ({ SharedThreadsSettings: () => null }));
 vi.mock("./LinkedEnvironmentsSettings", () => ({
   LinkEnvironmentDialog: ({ trigger }: { trigger: React.ReactNode }) => trigger,
   peerLinkStatusText: () => "Not answering right now.",
@@ -148,6 +152,7 @@ vi.mock("~/state/environments", () => ({
     ],
   }),
   usePrimaryEnvironmentId: () => "local",
+  usePrimaryEnvironment: () => mock.local,
   useRelayEnvironmentDiscovery: () => ({ environments: new Map() }),
 }));
 vi.mock("~/state/peerLinks", () => ({
@@ -208,7 +213,7 @@ it("reviews only new online destinations, then opens peer linking from the chose
       .not.toBeChecked();
     expect(screen.getByText("build").query()).toBeNull();
     await screen.getByRole("button", { name: "Pair device" }).click();
-    await page.getByRole("button", { name: "Open Server & Routes" }).click();
+    await page.getByRole("button", { name: "Open connection settings" }).click();
     await expect.element(screen.getByText("Network access")).toBeVisible();
     await screen.getByRole("button", { name: "Add machine" }).click();
     await page.getByRole("button", { name: /Connect all online/ }).click();
@@ -224,7 +229,7 @@ it("reviews only new online destinations, then opens peer linking from the chose
     expect(setEnabled).toHaveBeenCalledWith("remote", false);
     await screen.getByRole("button", { name: "Inspect Laptop" }).click();
     await screen
-      .getByRole("button", { name: /Agent links/ })
+      .getByRole("button", { name: /Agent access/ })
       .last()
       .click();
     await screen.getByRole("button", { name: /Link several/ }).click();
@@ -254,7 +259,7 @@ it("updates a link that stopped answering to the machine's current address", asy
     await using screen = await render(<Machines setEnabled={vi.fn()} />);
     await screen.getByRole("button", { name: "Inspect Laptop" }).click();
     await screen
-      .getByRole("button", { name: /Agent links/ })
+      .getByRole("button", { name: /Agent access/ })
       .last()
       .click();
     await screen.getByRole("button", { name: "Update link" }).click();
@@ -300,12 +305,14 @@ it("requires a choice for conflicting routes and keeps it across a rename withou
       await userEvent.keyboard("{Escape}");
       await select.selectOptions("remote");
       await screen.getByRole("button", { name: "Inspect Laptop" }).click();
+      await screen.getByRole("button", { name: /^Advanced/ }).click();
       await expect.element(select).toHaveValue("remote");
       expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({ "fixed-id": "remote" });
     }
     machine = { ...machine, name: "renamed", ssh: { host: "192.0.2.11", port: 22 } };
     await using screen = await render(<Machines setEnabled={setEnabled} />);
     await screen.getByRole("button", { name: "Inspect Laptop" }).click();
+    await screen.getByRole("button", { name: /^Advanced/ }).click();
     const select = screen.getByRole("combobox", { name: "Environment for renamed" });
     await expect.element(select).toHaveValue("remote");
     await select.selectOptions("monitor-only");
@@ -370,6 +377,7 @@ it("matches hubless Tailscale machines by IP and supports Connect all with defau
   try {
     await using screen = await render(<Machines setEnabled={setEnabled} />);
     await screen.getByRole("button", { name: "Inspect Laptop" }).click();
+    await screen.getByRole("button", { name: /^Advanced/ }).click();
     await expect
       .element(screen.getByRole("combobox", { name: "Environment for portable" }))
       .toHaveValue("remote");
@@ -683,8 +691,82 @@ it("keeps the rest of the page closed, and opens the part a settings link points
     await expect.element(screen.getByText("Load balancing row")).toBeVisible();
     const paired = screen.getByRole("button", { name: /Paired devices/ });
     await expect.element(paired).toHaveAttribute("aria-expanded", "false");
+    await screen.rerender(<Machines setEnabled={vi.fn()} target="network-access" />);
+    await expect.element(screen.getByText("Network access")).toBeVisible();
+    expect(screen.getByText("Tailscale row").query()).toBeNull();
+    await screen.rerender(<Machines setEnabled={vi.fn()} target="tailscale-https" />);
+    await expect.element(screen.getByText("Tailscale row")).toBeVisible();
     await screen.rerender(<Machines setEnabled={vi.fn()} target="all-clients" />);
     await expect.element(paired).toHaveAttribute("aria-expanded", "true");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+/** The rows upstream's page passes in for this device, by the keys it gives them. */
+function ThisDevice({ version }: { version: "update" | "version" }) {
+  const { environments } = useEnvironments();
+  return (
+    <MachinesPage
+      localServer={
+        <LocalServerSection>
+          <SettingsRow key={version} title="Version" description="0.1.19" />
+          <SettingsRow key="network" title="Network access" description="On your local network" />
+          <SettingsRow title="Tailscale HTTPS" description="https://studio.example.ts.net:8444" />
+          <SettingsRow title="MCP URL" description="https://studio.example.ts.net:8444/mcp" />
+        </LocalServerSection>
+      }
+      view="list"
+      roomForMap
+      onViewChange={vi.fn()}
+      listedEnvironments={environments.filter((e) => e.environmentId !== "local")}
+      loadBalancingEnvironments={[]}
+      serverUpdatesAction={null}
+      closeAddDialog={vi.fn()}
+      renderAddMachineDialog={({ trigger }) => trigger}
+      isPrimaryReachableRemotely={false}
+      localSharing={{
+        servedByEnvironment: true,
+        endpointUrl: null,
+        endpoints: [],
+        defaultEndpointKey: null,
+        canEnableNetworkAccess: false,
+      }}
+      removingEnvironmentId={null}
+      onSetEnabled={vi.fn()}
+      onSetPinned={vi.fn()}
+      onRemove={vi.fn()}
+      onAddRoute={vi.fn()}
+    >
+      {null}
+    </MachinesPage>
+  );
+}
+
+it("shows this device's everyday settings, and an update, but keeps the rest under Advanced", async () => {
+  vi.stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => true,
+    setLocalEnvironmentEnabled: vi.fn(),
+  });
+  vi.stubGlobal("relayMachines", {
+    snapshot: async () => "[]",
+    cloudAgents: async () => JSON.stringify({ state: "on", mcpUrl: "https://studio.ts.net/mcp" }),
+  });
+  try {
+    await using screen = await render(<ThisDevice version="version" />);
+    await screen.getByRole("button", { name: "Inspect this device" }).click();
+    await expect.element(screen.getByText("Network access")).toBeVisible();
+    await expect.element(screen.getByRole("switch", { name: "Local environment" })).toBeVisible();
+    await expect.element(screen.getByRole("switch", { name: "Cloud apps" })).toBeChecked();
+    const version = screen.getByText("Version", { exact: true });
+    expect(version.query()).toBeNull();
+    expect(screen.getByText("Tailscale HTTPS").query()).toBeNull();
+    await screen.rerender(<ThisDevice version="update" />);
+    await expect.element(version).toBeVisible();
+    await screen.rerender(<ThisDevice version="version" />);
+    await screen.getByRole("button", { name: /^Advanced/ }).click();
+    await expect.element(version).toBeVisible();
+    await expect.element(screen.getByText("Tailscale HTTPS")).toBeVisible();
   } finally {
     vi.unstubAllGlobals();
   }

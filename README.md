@@ -59,9 +59,9 @@ Quit other desktop instances before starting Relay. They may share settings and 
 When Tailscale is running, Relay discovers computers and servers on your tailnet (skipping phones, tablets, and exit nodes), shows their status in the sidebar, tray menu, and **Settings → Machines**, and links them to your saved environments.
 
 - **Connect all online** installs or starts remote servers using your local SSH credentials (you can review and deselect machines first).
-- **Pair device** creates a one-time link for a phone or browser. To pair this desktop, enable **Tailscale HTTPS** or **Network access** in **Server & Routes** first.
-- **Agent links** grants agents on one machine access to others, with optional reverse links. If a linked computer’s address changes, **Update link** on its row keeps the link and its access.
-- **Monitoring match** (in **Server & Routes**) lets you fix an automatic match manually if a machine maps to the wrong environment.
+- **Pair device** creates a one-time link for a phone or browser. To pair this desktop, enable **Tailscale HTTPS** or **Network access** under this device first.
+- **Agent access** lets agents on one machine use others, with optional reverse links. If a linked computer’s address changes, **Update link** on its row keeps the link and its access.
+- **Health readings come from** (under a machine's **Advanced**) lets you fix an automatic match manually if a machine maps to the wrong environment.
 - **Investigate** starts a thread with the alert and machine readings included, and asks the agent to diagnose without changing anything. You choose the model and permissions.
 - **Dismiss** hides an alert in the Machines tab and the sidebar on this device. It comes back if the problem clears and returns or becomes critical, and **Show dismissed alerts** in the Machines page's **⋯** menu brings it back sooner.
 
@@ -86,7 +86,7 @@ Terminals, code editors, browsers, password managers, Finder, System Settings an
 
 Cloud agents such as Claude can list, read, start and message your sessions. This needs [Tailscale](https://tailscale.com) on the computer running Relay.
 
-1. Turn on **Cloud apps** in **Settings → Machines → Server & Routes**. The first time, a Tailscale admin approves public addresses in the browser, and Linux may ask for your password.
+1. Turn on **Cloud apps** in **Settings → Machines**, under this device. The first time, a Tailscale admin approves public addresses in the browser, and Linux may ask for your password.
 2. Choose the app and what it may do, then follow the steps to connect it. **Read only** can't change anything. **Supervised** can also message, start and schedule sessions, which ask you before risky steps. Setup starts on **Auto**, which asks less.
 
 Claude Duet can use it too, once it's connected in your Claude account.

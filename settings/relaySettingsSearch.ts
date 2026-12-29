@@ -95,7 +95,7 @@ const CHANGED_ROWS: Partial<Record<UpstreamSettingsId, Partial<SettingsSearchIte
   },
   diagnostics: { to: "/settings/about" },
   "all-clients": { title: msg("Paired devices & links") },
-  "linked-environments": { title: msg("Agent links") },
+  "linked-environments": { title: msg("Agent access") },
   "remote-environments": {
     title: msg("Machines"),
     searchTerms: [
