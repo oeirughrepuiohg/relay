@@ -17,8 +17,6 @@ jobs:
           path: overlay
           persist-credentials: false
       - run: python3 overlay/tree.py assemble .
-      # The type check covers every file in the folder, and Relay's own copies can't be checked in place.
-      - run: mv overlay "$RUNNER_TEMP/overlay"
       - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
         with:
           node-version-file: package.json
@@ -30,7 +28,7 @@ jobs:
       - run: vp install --frozen-lockfile
       - run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
       - run: vp run --filter @t3tools/desktop ensure:electron
-      - run: python3 "$RUNNER_TEMP/overlay/tree.py" check .
+      - run: python3 overlay/tree.py check .
   # These tests skip themselves on Linux and need nothing installed.
   check-mac:
     runs-on: macos-26
