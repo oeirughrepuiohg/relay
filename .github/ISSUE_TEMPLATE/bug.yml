@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in Relay is broken
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Found a security problem? [Report it privately](https://github.com/oeirughrepuiohg/relay/security/advisories/new) instead."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include the steps to reproduce it and what you expected. Remove tokens, addresses and machine names from logs and screenshots.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Relay version
+      placeholder: 0.1.19-nightly.20261226.6853
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      options:
+        - macOS Apple Silicon ZIP
+        - macOS Apple Silicon DMG
+        - macOS Intel ZIP
+        - macOS Intel DMG
+        - Windows x64
+        - Windows ARM64
+        - Linux x64 AppImage
+        - Linux x64 DEB
+        - Linux ARM64 AppImage
+        - Linux ARM64 DEB
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system version
+      placeholder: macOS 27.3
+    validations:
+      required: true
+  - type: dropdown
+    id: upstream
+    attributes:
+      label: Does it also happen in T3 Code?
+      description: If it does, please report it to T3 Code too.
+      options:
+        - "No"
+        - "Yes"
+        - I haven't checked
+    validations:
+      required: true
