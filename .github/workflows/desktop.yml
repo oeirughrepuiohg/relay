@@ -6,6 +6,36 @@ on:
 permissions:
   contents: read
 jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: overlay
+          persist-credentials: false
+      - run: python3 overlay/tree.py assemble .
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libsecret-1-dev pkg-config
+      - run: vp install --frozen-lockfile
+      - run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      - run: vp run --filter @t3tools/desktop ensure:electron
+      - run: python3 overlay/tree.py check .
+  # These tests skip themselves on Linux and need nothing installed.
+  check-mac:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: node --test computer-use/server.test.mjs
   build:
     strategy:
       fail-fast: false
@@ -51,30 +81,7 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: |
-          git init
-          git config core.autocrlf false
-          git config core.longpaths true
-          git remote add origin https://github.com/pingdotgg/t3code.git
-          git fetch --no-tags --depth=1 origin "$(cat overlay/upstream)"
-          git checkout --detach FETCH_HEAD
-          git apply overlay/relay.patch overlay/mac-update.patch overlay/machines.patch
-          cp overlay/machines/{machineFeed,hubManager,relayMachines,cloudAgents,cloudAgentGateway}.ts apps/desktop/src/ipc/methods/
-          cp overlay/machines/machineTray.ts apps/desktop/src/app/
-          cp overlay/machines/{MachineConnections,HubSettings}.tsx apps/web/src/components/settings/
-          cp overlay/machines/{themeSync.ts,ThemeSyncRow.tsx} apps/web/src/components/settings/
-          cp overlay/machines/{RelayMachines.tsx,machineAssociations.ts,hubUpdate.ts} apps/web/src/components/sidebar/
-          cp overlay/machines/CloudAgents.tsx apps/web/src/components/mcp/
-          cp overlay/relayMac.ts apps/desktop/src/updates/
-          mkdir -p apps/desktop/resources/relay-hub
-          cp overlay/machines/service/{pyproject.toml,LICENSE,README.md,report.py} apps/desktop/resources/relay-hub/
-          cp -r overlay/machines/service/relay_machines apps/desktop/resources/relay-hub/
-          rm -rf apps/desktop/resources/relay-hub/relay_machines/__pycache__
-          cp overlay/computer-use/computerUse.ts apps/desktop/src/ipc/methods/
-          cp overlay/computer-use/ComputerUseSection.tsx apps/web/src/components/settings/
-          mkdir -p apps/desktop/resources/computer-use
-          cp overlay/computer-use/server.mjs apps/desktop/resources/computer-use/
-          git apply overlay/settings.patch overlay/cloud-agents.patch overlay/agents.patch overlay/computer-use.patch
-          python3 overlay/brand.py
+          python3 overlay/tree.py assemble . --no-tests
           echo "APP_VERSION=$(cat overlay/version)" >> "$GITHUB_ENV"
       - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
         with:
@@ -172,8 +179,9 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   publish:
-    needs: build
-    if: ${{ !cancelled() }}
+    needs: [check, check-mac, build]
+    # A failed platform is left out of the release. A failed check stops it.
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.check-mac.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

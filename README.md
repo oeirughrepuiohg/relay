@@ -105,7 +105,23 @@ What an app reads goes to its provider.
 
 ## Building from source
 
-Relay is distributed as patches against the upstream commit in `upstream`, applied and branded via `brand.py`. See the [desktop workflow](.github/workflows/desktop.yml) for exact commands and tool versions.
+Relay is distributed as patches and added files against the upstream commit in `upstream`, then branded by `brand.py`. `tree.py` puts them together, on macOS and Linux with Python 3.11 or newer. See the [desktop workflow](.github/workflows/desktop.yml) for the build commands and tool versions.
+
+```sh
+python3 tree.py assemble ../relay-tree    # a new folder with the full source, including Relay's tests
+python3 tree.py check ../relay-tree       # type check and tests for what Relay changes
+python3 tree.py save ../relay-tree        # write your edits back to the patches and added files
+```
+
+`check` needs `vp install` in the folder first, and Chromium: `node apps/web/node_modules/playwright/cli.js install --only-shell chromium`.
+
+`save` puts an edit in the last patch that touches the file. For a file no patch touches yet, name one with `--into settings`. To see edits you haven't saved, run `git diff refs/relay/branded` in the folder. Nothing is written unless the result assembles to exactly the folder you edited.
+
+To move to a newer upstream commit, start from a freshly assembled folder:
+
+1. `python3 tree.py rebase ../relay-tree COMMIT`. If a patch conflicts, fix the files in the folder, `git add` them and run `git rebase --continue` there, until the rebase is done.
+2. `python3 tree.py save ../relay-tree` updates the patches, the added files and `upstream`, then runs `brand.py`. If `brand.py` fails, fix it and assemble into a new folder.
+3. Run `vp install` and `check` in the folder.
 
 ## License
 
