@@ -66,10 +66,10 @@ index 5f1d49f2f0..93cee302a3 100644
   * T3 Code renders `t3-thread://` links as thread chips. Other MCP clients cannot open them, so
   * they get the hosted link Copy thread copies, which opens the thread in either app or a browser.
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.ts b/apps/server/src/mcp/OrchestratorMcpService.ts
-index c9ccbfd568..5553fdbfa4 100644
+index 4ded8b9517ea6b0452f2217d82612990e26828dc..5bef5e7e5de50323be119e0e3959350d80d59af3 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.ts
-@@ -176,6 +176,7 @@ import {
+@@ -177,6 +177,7 @@ import {
    type McpThreadInvocationScope,
    requireThreadScope,
    threadLinkFor,
@@ -77,7 +77,7 @@ index c9ccbfd568..5553fdbfa4 100644
  } from "./McpInvocationContext.ts";
  import * as SpawnGroup from "./spawnGroup.ts";
  import * as Metrics from "../observability/Metrics.ts";
-@@ -4650,6 +4651,7 @@ const make = Effect.gen(function* () {
+@@ -4780,6 +4781,7 @@ const make = Effect.gen(function* () {
          requestKey: key,
          operation: "thread-send",
        });
@@ -85,7 +85,7 @@ index c9ccbfd568..5553fdbfa4 100644
        const result = yield* threadManagement
          .sendToThread({
            projectId: target.thread.projectId,
-@@ -4660,10 +4662,8 @@ const make = Effect.gen(function* () {
+@@ -4790,10 +4792,8 @@ const make = Effect.gen(function* () {
            }),
            threadId: input.threadId,
            ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
@@ -124,18 +124,18 @@ index 062ed7eb9f..95e140f491 100644
                attachments,
                mode: "auto",
 diff --git a/apps/server/src/mcp/toolkits/project/handlers.ts b/apps/server/src/mcp/toolkits/project/handlers.ts
-index f718205f75..832dcb2e51 100644
+index 80cae1797fa507593c36a98499e879516e9a0a21..28e7fa6aef3cb888353947f4a873eac22681fa4f 100644
 --- a/apps/server/src/mcp/toolkits/project/handlers.ts
 +++ b/apps/server/src/mcp/toolkits/project/handlers.ts
-@@ -588,6 +588,7 @@ const launchesThread = McpToolAccess.startsThreads(
+@@ -599,6 +599,7 @@ const launchesThread = McpToolAccess.startsThreads(
          });
        }
        const launchedFrom = McpInvocationContext.callerThread(scope);
 +      const sender = McpInvocationContext.outsideSender(scope);
-       const result = yield* ThreadMessageIntake.launchThread({
+       const launch = ThreadMessageIntake.launchThread({
          commandId,
          threadId,
-@@ -609,10 +610,8 @@ const launchesThread = McpToolAccess.startsThreads(
+@@ -620,10 +621,8 @@ const launchesThread = McpToolAccess.startsThreads(
                initialMessage: {
                  messageId,
                  ...(caller === undefined ? {} : { senderThreadId: caller.id }),
@@ -171,7 +171,7 @@ index a3821de230..8254a1e43d 100644
    );
  }
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 51ce898270..2b85f192ff 100644
+index 59449a21d96993f3fbcd49425d1d801c39609974..218e655872ce05571853e49d69f4929fc1a1b8ef 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
 @@ -79,6 +79,7 @@ import {
@@ -182,7 +182,7 @@ index 51ce898270..2b85f192ff 100644
  } from "@t3tools/contracts/orchestrationV2";
  import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
  import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-@@ -17842,7 +17843,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -17943,7 +17944,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        }
        if (targetRunId === undefined) return undefined;
        const stoppedBy =
@@ -248,7 +248,7 @@ index 878ec24833..3b1f80a038 100644
        code === undefined ? `${origin} did not answer.` : `${origin} did not answer (${code}).`,
      );
 diff --git a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-index 0b7e533d01..dbff757b8c 100644
+index 50e605bc78e0bbddaeadffb733be18ea7df1d85f..b79f68384421367cd4f505478f8f64b859d940e7 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
 @@ -15,7 +15,7 @@ import {
@@ -310,7 +310,7 @@ index fd1c379bf5..3f33a4fa96 100644
    const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
    const senderTitle = useThreadTitle(senderRef, props.environmentId) || sender?.title?.trim();
 diff --git a/apps/web/src/components/chat/TimelineUserMessageRow.tsx b/apps/web/src/components/chat/TimelineUserMessageRow.tsx
-index d8ccfb304b..202663b357 100644
+index 67aa9bc40ec3853fc8bba32dba5d8d017c49b780..151d23e5cf705be8b51823520676edcce57a4d3b 100644
 --- a/apps/web/src/components/chat/TimelineUserMessageRow.tsx
 +++ b/apps/web/src/components/chat/TimelineUserMessageRow.tsx
 @@ -13,7 +13,7 @@ import {
@@ -322,7 +322,7 @@ index d8ccfb304b..202663b357 100644
  import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
  import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
  import {
-@@ -717,7 +717,9 @@ function UserTimelineRow({
+@@ -718,7 +718,9 @@ function UserTimelineRow({
    const coarsePointer = useMediaQuery({ pointer: "coarse" });
    const sender = messageSenderReference(row.message);
    const senderRef =

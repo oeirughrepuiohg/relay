@@ -42,6 +42,7 @@ function Machines({ setEnabled }: { setEnabled: (id: EnvironmentId, enabled: boo
         endpointUrl: null,
         endpoints: [],
         defaultEndpointKey: null,
+        canEnableNetworkAccess: false,
       }}
       removingEnvironmentId={null}
       onSetEnabled={setEnabled}

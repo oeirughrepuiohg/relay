@@ -1864,6 +1864,7 @@ export function MachinesUnifiedView({
                       endpointUrl,
                       endpoints: [],
                       defaultEndpointKey: null,
+                      canEnableNetworkAccess: false,
                     }),
                 newestLinkId: newestLink?.environmentId === id ? newestLink.linkId : null,
                 credentials: credentials.get(id) ?? new Map(),

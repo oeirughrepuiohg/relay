@@ -1,5 +1,5 @@
 diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopApp.ts
-index f4699299d2..2a30b0e0ef 100644
+index e903951228b150b99a1dfb38a60dd7838c51e84b..805502f52ccfc3b977c53a062c6303720e58c994 100644
 --- a/apps/desktop/src/app/DesktopApp.ts
 +++ b/apps/desktop/src/app/DesktopApp.ts
 @@ -16,6 +16,7 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
