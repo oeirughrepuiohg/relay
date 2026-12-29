@@ -63,7 +63,7 @@ When Tailscale is running, Relay discovers computers and servers on your tailnet
 - **Agent links** grants agents on one machine access to others, with optional reverse links. If a linked computer’s address changes, **Update link** on its row keeps the link and its access.
 - **Monitoring match** (in **Server & Routes**) lets you fix an automatic match manually if a machine maps to the wrong environment.
 - **Investigate** starts a thread with the alert and machine readings included, and asks the agent to diagnose without changing anything. You choose the model and permissions.
-- **Dismiss** hides an alert in the Machines tab and the sidebar on this device. It comes back if the problem clears and returns or becomes critical, and **Show dismissed alerts** brings it back sooner.
+- **Dismiss** hides an alert in the Machines tab and the sidebar on this device. It comes back if the problem clears and returns or becomes critical, and **Show dismissed alerts** in the Machines page's **⋯** menu brings it back sooner.
 
 ### Optional hub service
 
@@ -91,7 +91,7 @@ Cloud agents such as Claude can list, read, start and message your sessions. Thi
 
 Claude Duet can use it too, once it's connected in your Claude account.
 
-To connect an app to another computer, such as one without a screen, turn on Cloud apps there first. Then, in Relay on this computer, open that computer's **⋯** menu in **Settings → Machines** and choose **Use in another app (MCP)**. Relay finds its public address through Tailscale and gives you the code. Both computers need to be on the same tailnet.
+To connect an app to another computer, such as one without a screen, turn on Cloud apps there first. Then, in Relay on this computer, open that computer in **Settings → Machines** and, in its **⋯** menu, choose **Use in another app (MCP)**. Relay finds its public address through Tailscale and gives you the code. Both computers need to be on the same tailnet.
 
 - **What is public:** only the agent tools and their sign-in, through Tailscale Funnel. The rest of Relay stays private, and every app needs a one-time code from you. The computer's Tailscale name becomes public.
 - **Linked computers:** an app also reaches computers this one is linked to, with no more access than you gave the app or the link. Setup lists them.

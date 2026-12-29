@@ -6,7 +6,7 @@ import { SettingsSearchTarget } from "./settingsLayout";
 import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
 import { environmentCatalog } from "~/connection/catalog";
 import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
-import { AccessClientsSettings } from "./AccessClientsSettings";
+import { AccessClientsSettings, ALL_CLIENTS_SECTION_ID } from "./AccessClientsSettings";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
 import { useAtomValue } from "@effect/atom-react";
@@ -26,8 +26,6 @@ import {
   LaptopIcon,
   LinkIcon,
   PencilIcon,
-  PinIcon,
-  PinOffIcon,
   PlusIcon,
   ServerIcon,
   TriangleAlertIcon,
@@ -79,6 +77,7 @@ import {
   ServerUpdateProgress,
 } from "../ServerUpdateAction";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import {
   Dialog,
   DialogDescription,
@@ -91,7 +90,6 @@ import {
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { accessEnvironmentsAtom } from "./accessEnvironments";
 import { type PairingLinkSharing } from "./AccessClientsSettings";
 import { CreatePairingLink } from "./AuthorizedClientsSettings";
@@ -129,6 +127,61 @@ const LOCAL_SERVER_HASH_TARGETS = new Set([
   "background",
 ]);
 
+const CLIENT_HASH_TARGETS = new Set([
+  ALL_CLIENTS_SECTION_ID,
+  "authorized-clients",
+  "connect-device-approval",
+]);
+/** Targets the page shows without opening anything, or that open something of their own. */
+const VISIBLE_HASH_TARGETS = new Set([
+  "",
+  "remote-environments",
+  "create-pairing-link",
+  "linked-environments",
+  "relay-hub",
+  "shared-threads",
+]);
+
+/** The part of the page a link to one of its settings has to open. */
+function sectionOfHashTarget(target: string) {
+  if (VISIBLE_HASH_TARGETS.has(target) || LOCAL_SERVER_HASH_TARGETS.has(target)) return null;
+  return CLIENT_HASH_TARGETS.has(target) ? "clients" : "routing";
+}
+
+/** A part of the page most visits don't need: one line until it is opened. */
+function PageFold({
+  title,
+  summary,
+  open,
+  onOpenChange,
+  children,
+}: {
+  readonly title: string;
+  readonly summary: string;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Collapsible open={open} onOpenChange={onOpenChange}>
+      <CollapsibleTrigger className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4">
+        <span className="shrink-0 text-sm font-medium">{title}</span>
+        <span className="min-w-0 grow truncate text-xs text-muted-foreground">{summary}</span>
+        <ChevronRightIcon
+          aria-hidden
+          className={cn(
+            "size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+            open && "rotate-90",
+          )}
+        />
+      </CollapsibleTrigger>
+      <CollapsiblePanel>
+        <div className="divide-y divide-border/50 border-t border-border/50">{children}</div>
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
 function machineUrgency(machine: Machine | undefined): number {
   if (!machine) return 0;
   return machine.alerts.some((a) => a.level === "critical") ? 2 : machine.alerts.length > 0 ? 1 : 0;
@@ -148,18 +201,14 @@ function ramPercent(machine: Machine): number | null {
   return Math.min(100, Math.max(0, Math.round((used / machine.ram) * 100)));
 }
 
-function ActiveThreadsBadge({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function ActiveThreads({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const threads = useAtomValue(environmentThreadShells.environmentThreadsAtom(environmentId));
   const count = threads.filter((t) =>
     ["preparing", "starting", "running"].includes(t.status),
   ).length;
   if (count === 0) return null;
-  return (
-    <span className="inline-flex items-center rounded-full border border-border/70 bg-muted/60 px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
-      {count === 1 ? gt`1 thread` : gt`${{ count }} threads`}
-    </span>
-  );
+  return <span>· {count === 1 ? gt`1 thread running` : gt`${{ count }} threads running`}</span>;
 }
 
 function MiniBar({
@@ -1038,45 +1087,23 @@ function RemoteMachineRow({
         </span>
 
         <div className="min-w-0 flex-1 space-y-0.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className="truncate text-sm font-semibold text-foreground"
-              dir={textDirection(environment.label)}
-            >
-              {environment.label}
+          <span
+            className="block truncate text-sm font-semibold text-foreground"
+            dir={textDirection(environment.label)}
+          >
+            {environment.label}
+          </span>
+          <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+            <span className={diagnosis || status.tone === "error" ? "text-destructive" : undefined}>
+              {diagnosis ? diagnosis.headline : status.text}
             </span>
-            <span
-              className={cn(
-                "inline-flex items-center rounded-full border px-1.5 py-0.5 text-2xs font-medium",
-                status.tone === "error"
-                  ? "border-destructive/35 bg-destructive/10 text-destructive"
-                  : isConnected
-                    ? "border-success/35 bg-success/10 text-success"
-                    : "border-border/70 bg-muted/60 text-muted-foreground",
-              )}
-            >
-              {status.text}
-            </span>
-            <span className="inline-flex items-center rounded-full border border-border/70 bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground">
-              {transportLabel}
-            </span>
-            {isConnected ? <ActiveThreadsBadge environmentId={environmentId} /> : null}
+            {isConnected ? <ActiveThreads environmentId={environmentId} /> : null}
             {versionMismatch || updateRequired ? (
-              <span className="inline-flex items-center rounded-full border border-border/70 bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground">
-                <T>Update available</T>
+              <span>
+                · <T>Update available</T>
               </span>
             ) : null}
           </div>
-          <MachineTelemetrySubtext
-            machine={machine}
-            fallback={
-              diagnosis ? (
-                <span className="text-destructive">{diagnosis.headline}</span>
-              ) : environment.displayUrl ? (
-                <span className="truncate">{environment.displayUrl}</span>
-              ) : null
-            }
-          />
         </div>
 
         <div
@@ -1159,6 +1186,7 @@ function RemoteMachineRow({
           <div className="space-y-3 px-3 py-3 sm:px-4">
             {tab === "routes" || !isPeerLinkHost ? (
               <>
+                <MachineTelemetrySubtext machine={machine} />
                 {diagnosis ? (
                   <ConnectionDiagnosisPanel
                     diagnosis={diagnosis}
@@ -1220,39 +1248,16 @@ function RemoteMachineRow({
                 {monitoringMatch}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5 text-xs text-muted-foreground">
                   <span>
+                    {transportLabel}
                     {environment.serverConfig?.environment.serverVersion
-                      ? `v${environment.serverConfig.environment.serverVersion}`
-                      : transportLabel}
+                      ? ` · v${environment.serverConfig.environment.serverVersion}`
+                      : ""}
                     {environment.pinned ? ` · ${gt`Pinned`}` : ""}
                   </span>
                   <div className="flex flex-wrap items-center gap-1">
-                    <Button
-                      size="xs"
-                      variant="ghost-muted"
-                      onClick={() => onSetPinned(environmentId, !environment.pinned)}
-                    >
-                      {environment.pinned ? (
-                        <>
-                          <PinOffIcon className="size-3" />
-                          <T>Unpin</T>
-                        </>
-                      ) : (
-                        <>
-                          <PinIcon className="size-3" />
-                          <T>Pin</T>
-                        </>
-                      )}
-                    </Button>
                     <Button size="xs" variant="ghost-muted" onClick={() => setRenameOpen(true)}>
                       <PencilIcon className="size-3" />
                       <T>Rename</T>
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="ghost-muted"
-                      onClick={() => setPermissionsOpen((o) => !o)}
-                    >
-                      <T>Permissions</T>
                     </Button>
                     <Menu>
                       <MenuTrigger
@@ -1269,6 +1274,12 @@ function RemoteMachineRow({
                       <MenuPopup align="end">
                         <MenuItem onClick={() => openUseInAnotherApp(environmentId)}>
                           <T>Use in another app (MCP)</T>
+                        </MenuItem>
+                        <MenuItem onClick={() => onSetPinned(environmentId, !environment.pinned)}>
+                          {environment.pinned ? <T>Unpin</T> : <T>Pin</T>}
+                        </MenuItem>
+                        <MenuItem onClick={() => setPermissionsOpen((o) => !o)}>
+                          <T>Permissions</T>
                         </MenuItem>
                         {mcpUrl ? (
                           <MenuItem onClick={() => copyMcp(mcpUrl, { url: mcpUrl })}>
@@ -1400,9 +1411,26 @@ export function MachinesUnifiedView({
 
   const [expandedIds, setExpandedIds] = useState(() => new Set(localDisabled ? ["primary"] : []));
   const [primaryTab, setPrimaryTab] = useState<"server" | "links">("server");
+  const [openSections, setOpenSections] = useState<ReadonlySet<string>>(() => new Set());
+  const setSectionOpen = (section: string, open: boolean) =>
+    setOpenSections((previous) => {
+      const next = new Set(previous);
+      if (open) next.add(section);
+      else next.delete(section);
+      return next;
+    });
+  // A device waiting for approval must not wait behind a closed section.
+  const waiting = reported.reduce((n, e) => n + (e.lists?.connectDeviceRequests.length ?? 0), 0);
+  const [seenWaiting, setSeenWaiting] = useState(0);
+  if (seenWaiting !== waiting) {
+    setSeenWaiting(waiting);
+    if (waiting > seenWaiting) setSectionOpen("clients", true);
+  }
   const [lastTarget, setLastTarget] = useState("");
   if (lastTarget !== initialHashTarget) {
     setLastTarget(initialHashTarget);
+    const section = sectionOfHashTarget(initialHashTarget);
+    if (section !== null) setSectionOpen(section, true);
     if (
       LOCAL_SERVER_HASH_TARGETS.has(initialHashTarget) ||
       initialHashTarget === "linked-environments"
@@ -1431,7 +1459,11 @@ export function MachinesUnifiedView({
       aria-label={gt`Environment for ${{ name: device.name }}`}
       className="max-w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
       value={choice ?? ""}
-      onChange={(e) => choose(device.id, e.target.value)}
+      onChange={(e) => {
+        choose(device.id, e.target.value);
+        // The row moves there, so keep it in view.
+        if (e.target.value === monitorOnly) setSectionOpen("monitored", true);
+      }}
     >
       <option value="">{ambiguous ? gt`Choose a match…` : gt`Automatic`}</option>
       <option value={monitorOnly}>{gt`Monitor only`}</option>
@@ -1474,6 +1506,11 @@ export function MachinesUnifiedView({
         )
         .sort((a, b) => machineUrgency(b.device) - machineUrgency(a.device))
     : [];
+  const needsAttention = ({ device, ambiguous }: (typeof extraMonitoredRows)[number]) =>
+    ambiguous || alertedIds.has(device.id);
+  const attentionRows = extraMonitoredRows.filter(needsAttention);
+  const healthyRows = extraMonitoredRows.filter((row) => !needsAttention(row));
+  const healthyOffline = healthyRows.filter(({ device }) => !device.online).length;
   const extraMonitoredIds = new Set(extraMonitoredRows.map(({ device }) => device.id));
 
   const discoveredUnconnected = isReady
@@ -1484,7 +1521,6 @@ export function MachinesUnifiedView({
     : [];
   const discoveredOnlineCount = discoveredUnconnected.filter(({ device }) => device.online).length;
 
-  const connectedCount = environments.filter((e) => e.connection.phase === "connected").length;
   const countAlerts = (machines: readonly Machine[] | null) =>
     (machines ?? []).reduce((sum, d) => sum + d.alerts.length, 0);
   const totalAlerts = countAlerts(fleet);
@@ -1492,6 +1528,89 @@ export function MachinesUnifiedView({
 
   const primaryExpanded = expandedIds.has("primary");
   const primaryIsPeerHost = primaryId !== null && peerLinkHostIds.has(primaryId);
+
+  const monitoredRow = ({ device, choice, ambiguous }: (typeof extraMonitoredRows)[number]) => {
+    const rowKey = `monitored:${device.id || device.name}`;
+    const inlinePicker = ambiguous || choice === monitorOnly;
+    const monitoredExpanded = expandedIds.has(rowKey);
+    return (
+      <div key={device.id || device.name}>
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-3 px-3 py-3 sm:px-4",
+            !inlinePicker && "cursor-pointer transition-colors hover:bg-muted/35",
+          )}
+          onClick={inlinePicker ? undefined : () => toggleExpanded(rowKey)}
+        >
+          <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/60 text-muted-foreground">
+            <ServerIcon className="size-4" />
+            <span
+              className={cn(
+                "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card",
+                device.alerts.length > 0
+                  ? "bg-warning"
+                  : device.online
+                    ? "bg-success"
+                    : "bg-muted-foreground/45",
+              )}
+            />
+          </span>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <span className="block truncate text-sm font-semibold text-foreground">
+              {device.name}
+            </span>
+            <p className="text-xs text-muted-foreground">
+              {device.online
+                ? gt`Monitored`
+                : device.last_report
+                  ? gt`Offline · Last seen ${{ seen: device.last_report }}`
+                  : gt`Offline`}
+            </p>
+            {ambiguous ? (
+              <p className="text-xs text-warning-foreground">
+                <T>Address matches multiple saved environments. Choose a match or Monitor only.</T>
+              </p>
+            ) : null}
+          </div>
+          <div
+            className="flex min-w-0 items-center gap-2"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {inlinePicker ? (
+              matchPicker(device, choice, ambiguous)
+            ) : (
+              <button
+                type="button"
+                aria-expanded={monitoredExpanded}
+                aria-label={
+                  monitoredExpanded
+                    ? gt`Collapse ${{ name: device.name }}`
+                    : gt`Inspect ${{ name: device.name }}`
+                }
+                className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                onClick={() => toggleExpanded(rowKey)}
+              >
+                <ChevronRightIcon
+                  className={cn("size-3.5 transition-transform", monitoredExpanded && "rotate-90")}
+                />
+              </button>
+            )}
+          </div>
+        </div>
+        <MachineInlineAlerts machine={device} />
+        {!inlinePicker && monitoredExpanded ? (
+          <div className="border-t border-border/50 bg-muted/25 px-3 py-2 text-xs text-muted-foreground sm:px-4">
+            {device.description ? <p className="pb-2">{device.description}</p> : null}
+            <MachineTelemetrySubtext machine={device} />
+            <div className="flex flex-wrap items-center justify-between gap-2 py-1">
+              <span>{gt`Environment match · ${{ name: device.name }}`}</span>
+              {matchPicker(device, choice, false)}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
 
   const addMachineTrigger = (
     <Button size="xs" variant="default" aria-label={gt`Add machine`}>
@@ -1526,48 +1645,10 @@ export function MachinesUnifiedView({
           <h2 className="text-base font-semibold text-foreground">
             <T>Machines</T>
           </h2>
-          {roomForMap ? (
-            <ToggleGroup
-              aria-label={gt`Show machines as`}
-              value={[view]}
-              onValueChange={(next) => {
-                const val = next[0];
-                if (val === "list" || val === "map") onViewChange(val);
-              }}
-            >
-              <Toggle value="list">
-                {gt({ context: "view switch: show items as a list" })`List`}
-              </Toggle>
-              <Toggle value="map">
-                {gt({ context: "view switch: show machines as a diagram" })`Topology`}
-              </Toggle>
-            </ToggleGroup>
-          ) : null}
-          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span
-              className={cn(
-                "size-1.5 rounded-full",
-                totalAlerts > 0
-                  ? "bg-warning"
-                  : connectedCount > 0
-                    ? "bg-success"
-                    : "bg-muted-foreground/45",
-              )}
-            />
-            {gt`${{ count: connectedCount }} connected`}
-            {totalAlerts > 0 ? (
-              <span className="text-warning-foreground">
-                {" · "}
-                {totalAlerts === 1 ? gt`1 alert` : gt`${{ count: totalAlerts }} alerts`}
-              </span>
-            ) : null}
-          </span>
-          {dismissedAlerts > 0 ? (
-            <Button size="xs" variant="ghost" onClick={restoreAll}>
-              {dismissedAlerts === 1
-                ? gt`Show 1 dismissed alert`
-                : gt`Show ${{ count: dismissedAlerts }} dismissed alerts`}
-            </Button>
+          {totalAlerts > 0 ? (
+            <span className="text-xs text-warning-foreground">
+              {totalAlerts === 1 ? gt`1 alert` : gt`${{ count: totalAlerts }} alerts`}
+            </span>
           ) : null}
         </div>
 
@@ -1582,7 +1663,7 @@ export function MachinesUnifiedView({
               );
               if (watched) {
                 setNewestLink({ environmentId: id, linkId: link.id });
-                onViewChange("list");
+                setSectionOpen("clients", true);
               }
             }}
             onOpenLocalServerSettings={() => {
@@ -1593,6 +1674,35 @@ export function MachinesUnifiedView({
             initialOpen={initialHashTarget === "create-pairing-link"}
           />
           {renderAddMachineDialog({ discoveredSection, trigger: addMachineTrigger })}
+          {roomForMap || dismissedAlerts > 0 ? (
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`More machine options`}
+                  >
+                    <EllipsisIcon className="size-3.5" />
+                  </Button>
+                }
+              />
+              <MenuPopup align="end">
+                {roomForMap ? (
+                  <MenuItem onClick={() => onViewChange(view === "map" ? "list" : "map")}>
+                    {view === "map" ? <T>Show as list</T> : <T>Show topology</T>}
+                  </MenuItem>
+                ) : null}
+                {dismissedAlerts > 0 ? (
+                  <MenuItem onClick={restoreAll}>
+                    {dismissedAlerts === 1
+                      ? gt`Show 1 dismissed alert`
+                      : gt`Show ${{ count: dismissedAlerts }} dismissed alerts`}
+                  </MenuItem>
+                ) : null}
+              </MenuPopup>
+            </Menu>
+          ) : null}
         </div>
       </div>
 
@@ -1628,33 +1738,21 @@ export function MachinesUnifiedView({
                   />
                 </span>
                 <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="truncate text-sm font-semibold text-foreground">
-                      {primaryEnvironment?.label ?? gt`Local server`}
-                    </span>
-                    <span className="inline-flex items-center rounded-full border border-info/35 bg-info/10 px-1.5 py-0.5 text-2xs font-medium text-info">
+                  <span className="block truncate text-sm font-semibold text-foreground">
+                    {primaryEnvironment?.label ?? gt`Local server`}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                    <span>
                       <T>This device</T>
                     </span>
                     {localDisabled ? (
-                      <span className="inline-flex items-center rounded-full border border-border/70 bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground">
-                        <T>Local server off</T>
+                      <span>
+                        · <T>Local server off. Open to turn it back on.</T>
                       </span>
                     ) : primaryId ? (
-                      <ActiveThreadsBadge environmentId={primaryId} />
+                      <ActiveThreads environmentId={primaryId} />
                     ) : null}
                   </div>
-                  <MachineTelemetrySubtext
-                    machine={primaryMachine}
-                    fallback={
-                      localDisabled ? (
-                        <span>
-                          <T>Remote-only mode · click to turn local server back on</T>
-                        </span>
-                      ) : primaryEnvironment?.displayUrl ? (
-                        <span>{primaryEnvironment.displayUrl}</span>
-                      ) : null
-                    }
-                  />
                 </div>
                 <div
                   className="flex shrink-0 items-center gap-1.5"
@@ -1721,6 +1819,11 @@ export function MachinesUnifiedView({
                   </div>
                   {primaryTab === "server" || !primaryIsPeerHost ? (
                     <div className="divide-y divide-border/50">
+                      {primaryMachine ? (
+                        <div className="px-3 py-2.5 sm:px-4">
+                          <MachineTelemetrySubtext machine={primaryMachine} />
+                        </div>
+                      ) : null}
                       {localServerContent}
                       {primaryMachine && primaryId ? (
                         <div className="px-3 sm:px-4">
@@ -1738,6 +1841,7 @@ export function MachinesUnifiedView({
             </SettingsSearchTarget>
           ) : null}
 
+          {attentionRows.map(monitoredRow)}
           {sortedRemote.map((environment) => {
             const match = machineByEnvId.get(environment.environmentId);
             return (
@@ -1760,93 +1864,30 @@ export function MachinesUnifiedView({
             );
           })}
 
-          {extraMonitoredRows.map(({ device, choice, ambiguous }) => {
-            const rowKey = `monitored:${device.id || device.name}`;
-            const inlinePicker = ambiguous || choice === monitorOnly;
-            const monitoredExpanded = expandedIds.has(rowKey);
-            return (
-              <div key={device.id || device.name}>
-                <div
-                  className={cn(
-                    "flex flex-wrap items-center gap-3 px-3 py-3 sm:px-4",
-                    !inlinePicker && "cursor-pointer transition-colors hover:bg-muted/35",
-                  )}
-                  onClick={inlinePicker ? undefined : () => toggleExpanded(rowKey)}
-                >
-                  <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/60 text-muted-foreground">
-                    <ServerIcon className="size-4" />
-                    <span
-                      className={cn(
-                        "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card",
-                        device.alerts.length > 0
-                          ? "bg-warning"
-                          : device.online
-                            ? "bg-success"
-                            : "bg-muted-foreground/45",
-                      )}
-                    />
-                  </span>
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-sm font-semibold text-foreground">
-                        {device.name}
-                      </span>
-                      <span className="inline-flex items-center rounded-full border border-border/70 bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground">
-                        {choice === monitorOnly ? gt`Monitor only` : gt`Monitored`}
-                      </span>
-                    </div>
-                    <MachineTelemetrySubtext machine={device} />
-                    {ambiguous ? (
-                      <p className="text-xs text-warning-foreground">
-                        <T>
-                          Address matches multiple saved environments. Choose a match or Monitor
-                          only.
-                        </T>
-                      </p>
-                    ) : null}
-                  </div>
-                  <div
-                    className="flex min-w-0 items-center gap-2"
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    {inlinePicker ? (
-                      matchPicker(device, choice, ambiguous)
-                    ) : (
-                      <button
-                        type="button"
-                        aria-expanded={monitoredExpanded}
-                        aria-label={
-                          monitoredExpanded
-                            ? gt`Collapse ${{ name: device.name }}`
-                            : gt`Inspect ${{ name: device.name }}`
-                        }
-                        className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                        onClick={() => toggleExpanded(rowKey)}
-                      >
-                        <ChevronRightIcon
-                          className={cn(
-                            "size-3.5 transition-transform",
-                            monitoredExpanded && "rotate-90",
-                          )}
-                        />
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <MachineInlineAlerts machine={device} />
-                {!inlinePicker && monitoredExpanded ? (
-                  <div className="border-t border-border/50 bg-muted/25 px-3 py-2 text-xs text-muted-foreground sm:px-4">
-                    {device.description ? <p className="pb-2">{device.description}</p> : null}
-                    <div className="flex flex-wrap items-center justify-between gap-2 py-1">
-                      <span>{gt`Environment match · ${{ name: device.name }}`}</span>
-                      {matchPicker(device, choice, false)}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
+          {healthyRows.length > 0 ? (
+            <PageFold
+              title={gt`Monitored servers`}
+              summary={
+                healthyOffline === 0
+                  ? gt`${{ count: healthyRows.length }} online`
+                  : gt`${{ count: healthyRows.length - healthyOffline }} online · ${{ offline: healthyOffline }} offline`
+              }
+              open={openSections.has("monitored")}
+              onOpenChange={(open) => setSectionOpen("monitored", open)}
+            >
+              {healthyRows.map(monitoredRow)}
+            </PageFold>
+          ) : null}
+        </SettingsGroup>
+      )}
 
+      <SettingsGroup>
+        <PageFold
+          title={gt`Paired devices`}
+          summary={gt`Phones, browsers and pairing links`}
+          open={openSections.has("clients")}
+          onOpenChange={(open) => setSectionOpen("clients", open)}
+        >
           <AccessClientsSettings
             environmentId={null}
             newestLinkId={newestLink?.linkId ?? null}
@@ -1878,19 +1919,19 @@ export function MachinesUnifiedView({
               canWrite={approval.canWrite}
             />
           ) : null}
-        </SettingsGroup>
-      )}
-
-      {desktopBridge ? (
-        <HubSettingsSection initialOpen={initialHashTarget === "relay-hub"} />
-      ) : null}
-
-      <section className="space-y-2">
-        <h2 className="px-1 text-base font-semibold">
-          <T>Routing &amp; sharing</T>
-        </h2>
-        <SettingsGroup>{routingAndSharing}</SettingsGroup>
-      </section>
+        </PageFold>
+        {desktopBridge ? (
+          <HubSettingsSection initialOpen={initialHashTarget === "relay-hub"} />
+        ) : null}
+        <PageFold
+          title={gt`Routing & sharing`}
+          summary={gt`Where new threads run, and what other devices can open`}
+          open={openSections.has("routing")}
+          onOpenChange={(open) => setSectionOpen("routing", open)}
+        >
+          {routingAndSharing}
+        </PageFold>
+      </SettingsGroup>
     </SettingsSearchTarget>
   );
 }
