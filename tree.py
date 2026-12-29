@@ -88,6 +88,7 @@ ADDED_TESTS = {
     "machines/ThemeSync.browser.test.tsx": SETTINGS,
     "machines/RelayMachines.browser.test.tsx": SIDEBAR,
     "machines/CloudAgents.browser.test.tsx": MCP,
+    "machines/UseInAnotherAppDialog.browser.test.tsx": MCP,
     "machines/service/test_hub_setup.py": HUB,
     "machines/service/test_theme_sync.py": HUB,
     "computer-use/computerUse.test.ts": METHODS,

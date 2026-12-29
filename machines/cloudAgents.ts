@@ -13,6 +13,7 @@ const COMMAND_TIMEOUT_MS = 15_000;
 const OPEN_TIMEOUT_MS = 15_000;
 const CLOSE_TIMEOUT_MS = 5_000;
 const POLL_MS = 100;
+const FIND_TIMEOUT_MS = 10_000;
 /** Time to type a password into the system prompt. */
 const PERMIT_TIMEOUT_MS = 120_000;
 
@@ -428,6 +429,62 @@ export function makeCloudAgents(
   };
 }
 
+const peerNames = (peer: Record<string, unknown>) => {
+  const dnsName = typeof peer.DNSName === "string" ? peer.DNSName.replace(/\.$/, "") : "";
+  const addresses: readonly unknown[] = Array.isArray(peer.TailscaleIPs) ? peer.TailscaleIPs : [];
+  return { dnsName, names: [dnsName, dnsName.split(".")[0], ...addresses] };
+};
+
+/** The host in a link's address: a URL, or `user@host` for SSH. */
+const hostOf = (address: string) => {
+  try {
+    const { hostname } = new URL(address.includes("://") ? address : `ssh://${address}`);
+    return hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * The public address of a linked computer, which only that computer can turn on. Its own private
+ * Relay address can hold port 443 too and serves the same sign-in, so that is told apart by a page
+ * the gateway never passes on.
+ */
+export async function findCloudAgents(
+  address: string,
+  deps: { readonly run?: RunTailscale; readonly get?: typeof fetch } = {},
+): Promise<CloudAgentsStatus> {
+  const run = deps.run ?? runTailscale;
+  const get = deps.get ?? fetch;
+  try {
+    const { output } = await run(["status", "--json"]);
+    const status = record(output.trim().startsWith("{") ? JSON.parse(output) : {});
+    if (status.BackendState !== "Running") return { state: "needs-tailscale", reason: "stopped" };
+    const host = hostOf(address);
+    const dnsName = Object.values(record(status.Peer))
+      .map((peer) => peerNames(record(peer)))
+      .find((peer) => peer.dnsName !== "" && host !== "" && peer.names.includes(host))?.dnsName;
+    if (dnsName === undefined) return { state: "off" };
+    const origin = `https://${dnsName}`;
+    const ask = (path: string) =>
+      get(`${origin}${path}`, { redirect: "error", signal: AbortSignal.timeout(FIND_TIMEOUT_MS) });
+    const [signIn, privatePage] = await Promise.all([
+      ask("/.well-known/oauth-protected-resource/mcp"),
+      ask("/.well-known/t3/environment"),
+    ]);
+    if (!signIn.ok || privatePage.status !== 404) return { state: "off" };
+    const mcpUrl = `${origin}/mcp`;
+    return record(await signIn.json()).resource === mcpUrl
+      ? { state: "on", mcpUrl }
+      : { state: "off" };
+  } catch (error) {
+    // Nothing answering is what a computer with Cloud apps off looks like.
+    return error instanceof TailscaleMissing
+      ? { state: "needs-tailscale", reason: "missing" }
+      : { state: "off" };
+  }
+}
+
 export type CloudAgents = ReturnType<typeof makeCloudAgents>;
 
 let instance: CloudAgents | null = null;
@@ -446,7 +503,10 @@ export function startCloudAgents(backendPort: GatewayOptions["backendPort"]): ()
   };
 }
 
+const FIND = "find:";
+
 export async function cloudAgentsAction(action: string): Promise<CloudAgentsStatus> {
+  if (action.startsWith(FIND)) return findCloudAgents(action.slice(FIND.length));
   if (instance === null) return { state: "error", message: "Relay is still starting." };
   if (action === "on") return instance.turnOn();
   if (action === "off") return instance.turnOff();

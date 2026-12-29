@@ -17,7 +17,7 @@ type Status =
   | { readonly state: "port-taken"; readonly moveTo: number | null }
   | { readonly state: "on"; readonly mcpUrl: string }
   | { readonly state: "error"; readonly message: string };
-type Action = "status" | "on" | "off" | "allow" | "move";
+type Action = "status" | "on" | "off" | "allow" | "move" | `find:${string}`;
 
 export const hasCloudAgents = () =>
   typeof window !== "undefined" && typeof window.relayMachines?.cloudAgents === "function";
@@ -217,6 +217,65 @@ function Message({
       </div>
       {children}
     </section>
+  );
+}
+
+/** The public address of a linked computer, found through this computer's Tailscale. */
+export function useLinkedCloudAgents(address: string | null) {
+  const [status, setStatus] = useState<Status | null>(null);
+  const check = useCallback(async () => {
+    setStatus(null);
+    setStatus(address === null ? { state: "off" } : await request(`find:${address}`));
+  }, [address]);
+  useEffect(() => {
+    queueMicrotask(() => void check());
+  }, [check]);
+  return { status, check };
+}
+
+export function LinkedCloudAgentsGate({
+  name,
+  linked: { status, check },
+}: {
+  readonly name: string;
+  readonly linked: ReturnType<typeof useLinkedCloudAgents>;
+}) {
+  const gt = useGT();
+  if (status === null) {
+    return (
+      <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Spinner size="sm" tone="muted" />
+        {gt`Looking for ${{ computer: name }}'s public address…`}
+      </p>
+    );
+  }
+  if (status.state === "on") return null;
+  const retry = (
+    <Button variant="outline" onClick={() => void check()}>
+      <T>Try again</T>
+    </Button>
+  );
+  return status.state === "needs-tailscale" ? (
+    <Message
+      title={gt`Connect Tailscale`}
+      lines={[gt`This computer finds ${{ computer: name }}'s public address through Tailscale.`]}
+    >
+      {retry}
+    </Message>
+  ) : status.state === "error" ? (
+    <Message title={gt`Couldn't check the public address`} lines={[status.message]}>
+      {retry}
+    </Message>
+  ) : (
+    <Message
+      title={gt`No public address found for ${{ computer: name }}`}
+      lines={[
+        gt`On that computer, turn on Cloud apps in Settings → Machines. If it has no Relay app, run the Cloud apps service from Relay's README there.`,
+        gt`Both computers need to be on the same Tailscale network.`,
+      ]}
+    >
+      {retry}
+    </Message>
   );
 }
 

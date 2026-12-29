@@ -64,18 +64,24 @@ index 62e3a63d76..48ad880cc5 100644
  });
  
 diff --git a/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx b/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
-index 4b8024d804..a47d8f7168 100644
+index 4b8024d804a872e8684e5fc3569c5f93ae91ea20..576c304ec9aa9e744564f07359df4a085b76cd71 100644
 --- a/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
 +++ b/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
-@@ -59,6 +59,7 @@ import { RadioGroup } from "../ui/radio-group";
+@@ -59,6 +59,13 @@ import { RadioGroup } from "../ui/radio-group";
  import { Spinner } from "../ui/spinner";
  import { toastManager } from "../ui/toast";
  import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
-+import { CloudAgentsGate, hasCloudAgents, useCloudAgents } from "./CloudAgents";
++import {
++  CloudAgentsGate,
++  hasCloudAgents,
++  LinkedCloudAgentsGate,
++  useCloudAgents,
++  useLinkedCloudAgents,
++} from "./CloudAgents";
  import { afterFailedCheck, resolveMcpGate } from "./mcpGate";
  import { MCP_APPS, type McpApp, mcpHandoffAction, OTHER_MCP_APP_STEPS } from "./mcpApps";
  import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
-@@ -67,11 +68,16 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
+@@ -67,11 +74,18 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
    const { environment, label } = useAccessEnvironment(requested);
    const gt = useGT();
    const title = `${gt`Use T3 Code in another app (MCP)`} · ${label ?? "T3 Code"}`;
@@ -86,14 +92,16 @@ index 4b8024d804..a47d8f7168 100644
          {environment !== null && hasCloudPublicConfig() ? (
 -          <Wizard key={environment.environmentId} environment={environment} title={title} />
 +          <CloudWizard key={environment.environmentId} environment={environment} title={title} />
-+        ) : environment !== null &&
-+          hasCloudAgents() &&
++        ) : environment !== null && hasCloudAgents() ? (
 +          environment.environmentId === primaryEnvironmentId ? (
-+          <TailscaleWizard environment={environment} title={title} />
++            <TailscaleWizard environment={environment} title={title} />
++          ) : (
++            <LinkedWizard key={environment.environmentId} environment={environment} title={title} />
++          )
          ) : (
            <>
              <WizardHeader title={title} />
-@@ -80,7 +86,7 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
+@@ -80,7 +94,7 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
                  title={
                    environment === null
                      ? gt`Connect to an environment first.`
@@ -102,7 +110,7 @@ index 4b8024d804..a47d8f7168 100644
                  }
                />
              </WizardPanel>
-@@ -100,25 +106,64 @@ const HOSTED_APPROVAL_STEPS = [STEPS[0], STEPS[2]] as const;
+@@ -100,25 +114,80 @@ const HOSTED_APPROVAL_STEPS = [STEPS[0], STEPS[2]] as const;
  type Step = 0 | 1 | 2;
  type Choice = McpApp | "other";
  
@@ -135,6 +143,22 @@ index 4b8024d804..a47d8f7168 100644
 +      title={title}
 +      mcpUrl={status?.state === "on" ? status.mcpUrl : null}
 +      gateScreen={<CloudAgentsGate name={environment.label} cloudAgents={cloudAgents} />}
++      hostedApproval={false}
++      levelOrder={SUPERVISED_LEVELS}
++    />
++  );
++}
++
++/** Another computer: its address has to be on already, but this device can approve apps for it. */
++function LinkedWizard({ environment, title }: WizardProps) {
++  const linked = useLinkedCloudAgents(environment.displayUrl);
++  const { status } = linked;
++  return (
++    <Wizard
++      environment={environment}
++      title={title}
++      mcpUrl={status?.state === "on" ? status.mcpUrl : null}
++      gateScreen={<LinkedCloudAgentsGate name={environment.label} linked={linked} />}
 +      hostedApproval={false}
 +      levelOrder={SUPERVISED_LEVELS}
 +    />
@@ -176,7 +200,7 @@ index 4b8024d804..a47d8f7168 100644
    const steps = hostedApproval ? HOSTED_APPROVAL_STEPS : STEPS;
    const shownStep = hostedApproval && step === 2 ? 1 : step;
    const next = () => setStep(step === 0 ? (hostedApproval ? 2 : 1) : 2);
-@@ -139,8 +184,8 @@ function Wizard({
+@@ -139,8 +208,8 @@ function Wizard({
          ) : null}
        </WizardHeader>
        <WizardPanel>
@@ -187,7 +211,7 @@ index 4b8024d804..a47d8f7168 100644
          ) : step === 0 ? (
            <AppStep choice={choice} onChoose={setChoice} />
          ) : step === 1 ? (
-@@ -169,7 +214,7 @@ function Wizard({
+@@ -169,7 +238,7 @@ function Wizard({
          ) : choice !== null && (hostedApproval || access !== null) ? (
            <ConnectStep
              environment={environment}
@@ -196,7 +220,7 @@ index 4b8024d804..a47d8f7168 100644
              choice={choice}
              access={hostedApproval ? null : access}
            />
-@@ -207,6 +252,9 @@ const DEFAULT_LEVELS: readonly AuthMcpClientAccess[] = [
+@@ -207,6 +276,9 @@ const DEFAULT_LEVELS: readonly AuthMcpClientAccess[] = [
    "read-only",
  ];
  

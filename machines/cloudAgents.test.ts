@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { startGateway, type Gateway } from "./cloudAgentGateway.ts";
 import {
+  findCloudAgents,
   makeCloudAgents,
   openSupervised,
   parseServeConfig,
@@ -573,5 +574,54 @@ describe("supervised command", () => {
     expect(alive(pid)).toBe(true);
     relay.kill("SIGKILL");
     await until(() => !alive(pid));
+  });
+});
+
+describe("a linked computer's address", () => {
+  const run: RunTailscale = async () => ({
+    code: 0,
+    output: JSON.stringify({
+      BackendState: "Running",
+      Peer: { key: { DNSName: `${HOST}.`, TailscaleIPs: ["100.64.0.7", "fd7a::7"] } },
+    }),
+  });
+  const answering = (privatePage: number, resource = `https://${HOST}/mcp`) => {
+    const asked: string[] = [];
+    const get = (async (url: string) => {
+      asked.push(url);
+      return url.endsWith("/environment")
+        ? new Response("", { status: privatePage })
+        : Response.json({ resource });
+    }) as typeof fetch;
+    return { asked, get };
+  };
+
+  it.each([`https://${HOST}:8444/`, "http://100.64.0.7:3773", "http://[fd7a::7]:3773", "me@mac"])(
+    "is found from the link %s",
+    async (link) => {
+      const { get } = answering(404);
+      expect(await findCloudAgents(link, { run, get })).toEqual({
+        state: "on",
+        mcpUrl: `https://${HOST}/mcp`,
+      });
+    },
+  );
+
+  it("is not Relay's private address on the same port", async () => {
+    const { get } = answering(200);
+    expect(await findCloudAgents(`https://${HOST}`, { run, get })).toEqual({ state: "off" });
+  });
+
+  it("is off when another service answers, or nothing does", async () => {
+    const other = answering(404, "https://elsewhere.example/mcp");
+    expect(await findCloudAgents(HOST, { run, get: other.get })).toEqual({ state: "off" });
+    const get = async () => Promise.reject(new TypeError("fetch failed"));
+    expect(await findCloudAgents(HOST, { run, get })).toEqual({ state: "off" });
+  });
+
+  it("asks only computers on the tailnet", async () => {
+    const { asked, get } = answering(404);
+    expect(await findCloudAgents("https://example.com", { run, get })).toEqual({ state: "off" });
+    expect(asked).toEqual([]);
   });
 });
