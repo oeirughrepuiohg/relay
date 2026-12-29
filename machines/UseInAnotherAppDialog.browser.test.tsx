@@ -56,7 +56,7 @@ it("connects an app to a linked computer with a code from that computer", async 
   window.relayMachines = { snapshot: async () => "[]", cloudAgents };
   mocks.mint.mockResolvedValue(
     Result.succeed({
-      credential: "SUPERVISED-ABCDEFGHJKLM",
+      credential: "AUTO-ABCDEFGHJKLM",
       expiresAt: DateTime.makeUnsafe(Date.now() + 300_000),
     }),
   );
@@ -66,7 +66,7 @@ it("connects an app to a linked computer with a code from that computer", async 
   await page.getByRole("button", { name: "Next" }).click();
   await expect.element(page.getByText("https://studio.ts.net/mcp")).toBeVisible();
   await page.getByRole("button", { name: "Get code" }).click();
-  await expect.element(page.getByText("SUPERVISED-ABCDEFGHJKLM")).toBeVisible();
-  expect(mocks.mint.mock.calls).toEqual([["studio", "approval-required"]]);
+  await expect.element(page.getByText("AUTO-ABCDEFGHJKLM")).toBeVisible();
+  expect(mocks.mint.mock.calls).toEqual([["studio", "auto"]]);
   expect(cloudAgents.mock.calls).toEqual([["find:https://studio.ts.net:8444/"]]);
 });

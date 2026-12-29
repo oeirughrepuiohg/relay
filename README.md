@@ -87,7 +87,7 @@ Terminals, code editors, browsers, password managers, Finder, System Settings an
 Cloud agents such as Claude can list, read, start and message your sessions. This needs [Tailscale](https://tailscale.com) on the computer running Relay.
 
 1. Turn on **Cloud apps** in **Settings → Machines → Server & Routes**. The first time, a Tailscale admin approves public addresses in the browser, and Linux may ask for your password.
-2. Choose the app and what it may do, then follow the steps to connect it. **Read only** can't change anything. **Supervised** can also message, start and schedule sessions, which ask you before risky steps.
+2. Choose the app and what it may do, then follow the steps to connect it. **Read only** can't change anything. **Supervised** can also message, start and schedule sessions, which ask you before risky steps. Setup starts on **Auto**, which asks less.
 
 Claude Duet can use it too, once it's connected in your Claude account.
 
