@@ -263,7 +263,9 @@ function defaultExecFile(
   options: { timeout: number; maxBuffer: number; windowsHide: boolean },
 ): Promise<{ stdout: string }> {
   return new Promise((resolve, reject) => {
-    execFileCallback(file, [...args], { ...options, encoding: "utf8" }, (error, stdout) => {
+    // Without a terminal, the Mac app's binary opens the app instead of running the command.
+    const env = { ...process.env, TAILSCALE_BE_CLI: "1" };
+    execFileCallback(file, [...args], { ...options, env, encoding: "utf8" }, (error, stdout) => {
       if (error) {
         reject(error);
         return;

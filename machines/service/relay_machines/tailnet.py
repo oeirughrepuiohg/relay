@@ -59,6 +59,8 @@ def _run_tailscale(args: list[str], timeout: int = 10) -> str | None:
                 "encoding": "utf-8",
                 "timeout": timeout,
                 "check": True,
+                # Without a terminal, the Mac app's binary opens the app instead of running the command.
+                "env": {**os.environ, "TAILSCALE_BE_CLI": "1"},
             }
             if _CREATE_NO_WINDOW:
                 kwargs["creationflags"] = _CREATE_NO_WINDOW
