@@ -2,7 +2,13 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
-import { CloudAgentsGate, CloudAgentsRow, useCloudAgents } from "./CloudAgents";
+import {
+  CloudAgentsGate,
+  CloudAgentsRow,
+  LinkedCloudAgentsGate,
+  useCloudAgents,
+  useLinkedCloudAgents,
+} from "./CloudAgents";
 
 function install(answers: Record<string, unknown>) {
   const cloudAgents = vi.fn(async (action: string) => JSON.stringify(answers[action]));
@@ -69,4 +75,26 @@ it("turns off from Settings without opening the dialog", async () => {
   await expect.element(toggle).not.toBeChecked();
   expect(cloudAgents).toHaveBeenLastCalledWith("off");
   expect(onConnect).not.toHaveBeenCalled();
+});
+
+function LinkedGate() {
+  const linked = useLinkedCloudAgents("https://studio.ts.net:8444/");
+  return linked.status?.state === "on" ? (
+    <p>{linked.status.mcpUrl}</p>
+  ) : (
+    <LinkedCloudAgentsGate name="Studio" linked={linked} />
+  );
+}
+
+it("finds a linked computer's address once it is turned on there", async () => {
+  const find = "find:https://studio.ts.net:8444/";
+  const answers: Record<string, unknown> = { [find]: { state: "off" } };
+  const cloudAgents = install(answers);
+  const { container } = await render(<LinkedGate />);
+  await expect.element(page.getByText("No public address found for Studio")).toBeVisible();
+  answers[find] = { state: "on", mcpUrl: "https://studio.ts.net/mcp" };
+  await page.elementLocator(container).getByRole("button", { name: "Try again" }).click();
+  await expect.element(page.getByText("https://studio.ts.net/mcp")).toBeVisible();
+  // Never this computer's own switch.
+  expect(cloudAgents.mock.calls.every(([action]) => action === find)).toBe(true);
 });

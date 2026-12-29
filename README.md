@@ -91,12 +91,14 @@ Cloud agents such as Claude can list, read, start and message your sessions. Thi
 
 Claude Duet can use it too, once it's connected in your Claude account.
 
+To connect an app to another computer, such as one without a screen, turn on Cloud apps there first. Then, in Relay on this computer, open that computer's **⋯** menu in **Settings → Machines** and choose **Use in another app (MCP)**. Relay finds its public address through Tailscale and gives you the code. Both computers need to be on the same tailnet.
+
 - **What is public:** only the agent tools and their sign-in, through Tailscale Funnel. The rest of Relay stays private, and every app needs a one-time code from you. The computer's Tailscale name becomes public.
 - **Linked computers:** an app also reaches computers this one is linked to, with no more access than you gave the app or the link. Setup lists them.
 - **When it works:** while Relay is open and the computer is awake. The address belongs to Relay's own process, so it goes away when Relay quits or crashes.
 - **Port 443:** Claude only connects on port 443. If Relay's own Tailscale HTTPS address is there, Relay offers to move it to another port and restart. Devices that use the old address then need the new one. If another program uses the port, Relay leaves it alone and asks you to move it.
 - **App names:** messages an app sends show the name it signed in with. Any app can pick any name, so check the site the sign-in page says it returns to before you enter a code.
-- **Removing an app:** revoke it in **Settings → Sharing & access**. Scheduled tasks it made keep running until you delete them. Turning Cloud apps off closes the address for all apps.
+- **Removing an app:** revoke it in **Settings → Machines**. Scheduled tasks it made keep running until you delete them. Turning Cloud apps off closes the address for all apps.
 - **Linux permission:** Relay asks to make your user account Tailscale's operator. That lasts until you undo it with `sudo tailscale set --operator=`, and it lets anything you run change Tailscale settings, including coding agents with full access.
 
 On a computer that runs the T3 Code background service instead of Relay, run `node machines/cloudAgentsService.ts run` (Node 24 or newer) to open the address for as long as it runs, and `node machines/cloudAgentsService.ts code` to get the code an app asks for. Tailscale's port 443 must be free there.
