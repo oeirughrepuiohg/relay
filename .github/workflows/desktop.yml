@@ -2,6 +2,8 @@ name: Relay desktop
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,6 +39,8 @@ jobs:
           persist-credentials: false
       - run: node --test computer-use/server.test.mjs
   build:
+    # Pull requests only run the checks. Packages are built after the merge.
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -180,8 +184,8 @@ jobs:
           retention-days: 3
   publish:
     needs: [check, check-mac, build]
-    # A failed platform is left out of the release. A failed check stops it.
-    if: ${{ !cancelled() && needs.check.result == 'success' && needs.check-mac.result == 'success' }}
+    # Only main is released. A failed platform is left out of the release. A failed check stops it.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.check.result == 'success' && needs.check-mac.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
