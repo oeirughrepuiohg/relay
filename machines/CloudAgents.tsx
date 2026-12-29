@@ -31,6 +31,11 @@ const request = async (action: Action): Promise<Status> => {
   }
 };
 
+async function moveRelay(port: number) {
+  if (window.desktopBridge === undefined) throw new Error("Open Relay on this computer.");
+  await window.desktopBridge.setTailscaleServeEnabled({ enabled: true, port });
+}
+
 export function useCloudAgents() {
   const [status, setStatus] = useState<Status | null>(null);
   const [pending, setPending] = useState(false);
@@ -50,8 +55,7 @@ export function useCloudAgents() {
       return;
     }
     try {
-      if (window.desktopBridge === undefined) throw new Error("Open Relay on this computer.");
-      await window.desktopBridge.setTailscaleServeEnabled({ enabled: true, port });
+      await moveRelay(port);
     } catch (error) {
       await request("off");
       setStatus({

@@ -172,7 +172,8 @@ class HubShutdownTests(unittest.TestCase):
             mock.patch.object(hub, "SHUTDOWN_GRACE_SECONDS", 1),
             mock.patch.object(hub.tailnet, "self_info", return_value={}),
             mock.patch.object(hub.tailnet, "whois", return_value=node),
-            mock.patch.object(os, "execv") as execv,
+            # Like the real one, it never returns. Otherwise the test starts a real hub.
+            mock.patch.object(os, "execv", side_effect=SystemExit) as execv,
         ):
             server = threading.Thread(target=hub.run, args=("127.0.0.1", port), daemon=True)
             server.start()

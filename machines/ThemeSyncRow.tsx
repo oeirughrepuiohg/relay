@@ -58,25 +58,24 @@ export function ThemeSyncRow() {
           title: gt`Could not update Machines hub`,
           description: result.error,
         });
-        return;
+      } else {
+        notifyMachineFeedChanged();
+        notifyRelayHubStatusChanged();
+        refresh();
+        toastManager.add({
+          type: "success",
+          title: gt`Machines hub updated`,
+          description: result.message,
+        });
       }
-      notifyMachineFeedChanged();
-      notifyRelayHubStatusChanged();
-      refresh();
-      toastManager.add({
-        type: "success",
-        title: gt`Machines hub updated`,
-        description: result.message,
-      });
     } catch (error) {
       toastManager.add({
         type: "error",
         title: gt`Could not update Machines hub`,
         description: error instanceof Error ? error.message : undefined,
       });
-    } finally {
-      setUpdatingHub(false);
     }
+    setUpdatingHub(false);
   }
 
   let globalDescription: string;

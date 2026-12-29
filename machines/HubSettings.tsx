@@ -224,9 +224,8 @@ export function HubSetupDialog({
     } catch {
       setDiscovered([]);
       setHasScanned(true);
-    } finally {
-      setScanning(false);
     }
+    setScanning(false);
   }, []);
 
   useEffect(() => {
@@ -258,21 +257,20 @@ export function HubSetupDialog({
       const result = JSON.parse(await api.hubConnect(rawUrl)) as HubActionResult;
       if (!result.ok) {
         setError(result.error);
-        return;
+      } else {
+        applyStatus(result.status);
+        setAddress("");
+        notifyHubChanged();
+        toastManager.add({
+          type: "success",
+          title: gt`Connected to hub`,
+          description: result.status.baseUrl ?? undefined,
+        });
       }
-      applyStatus(result.status);
-      setAddress("");
-      notifyHubChanged();
-      toastManager.add({
-        type: "success",
-        title: gt`Connected to hub`,
-        description: result.status.baseUrl ?? undefined,
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : gt`Could not connect to hub.`);
-    } finally {
-      setBusyAction(null);
     }
+    setBusyAction(null);
   }
 
   async function handleDisconnect() {
@@ -284,16 +282,15 @@ export function HubSetupDialog({
       const result = JSON.parse(await api.hubDisconnect()) as HubActionResult;
       if (!result.ok) {
         setError(result.error);
-        return;
+      } else {
+        applyStatus(result.status);
+        notifyHubChanged();
+        toastManager.add({ type: "success", title: gt`Disconnected from hub` });
       }
-      applyStatus(result.status);
-      notifyHubChanged();
-      toastManager.add({ type: "success", title: gt`Disconnected from hub` });
     } catch (err) {
       setError(err instanceof Error ? err.message : gt`Could not disconnect from hub.`);
-    } finally {
-      setBusyAction(null);
     }
+    setBusyAction(null);
   }
 
   async function handleSetupLocal() {
@@ -317,19 +314,18 @@ export function HubSetupDialog({
       }
       if (!result.ok) {
         setError(result.error);
-        return;
+      } else {
+        notifyHubChanged();
+        toastManager.add({
+          type: "success",
+          title: gt`Hub started on this device`,
+          description: result.status.baseUrl ?? undefined,
+        });
       }
-      notifyHubChanged();
-      toastManager.add({
-        type: "success",
-        title: gt`Hub started on this device`,
-        description: result.status.baseUrl ?? undefined,
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : gt`Could not set up hub on this device.`);
-    } finally {
-      setBusyAction(null);
     }
+    setBusyAction(null);
   }
 
   async function handleControlLocal(action: "start" | "stop" | "uninstall") {
@@ -341,24 +337,23 @@ export function HubSetupDialog({
       const result = JSON.parse(await api.hubControlLocal(action)) as HubActionResult;
       if (!result.ok) {
         setError(result.error);
-        return;
+      } else {
+        applyStatus(result.status);
+        notifyHubChanged();
+        toastManager.add({
+          type: "success",
+          title:
+            action === "start"
+              ? gt`Local hub started`
+              : action === "stop"
+                ? gt`Local hub stopped`
+                : gt`Local hub uninstalled`,
+        });
       }
-      applyStatus(result.status);
-      notifyHubChanged();
-      toastManager.add({
-        type: "success",
-        title:
-          action === "start"
-            ? gt`Local hub started`
-            : action === "stop"
-              ? gt`Local hub stopped`
-              : gt`Local hub uninstalled`,
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : gt`Hub action failed.`);
-    } finally {
-      setBusyAction(null);
     }
+    setBusyAction(null);
   }
 
   async function handleUpdateHub() {
@@ -373,19 +368,18 @@ export function HubSetupDialog({
       }
       if (!result.ok) {
         setError(result.error);
-        return;
+      } else {
+        notifyHubChanged();
+        toastManager.add({
+          type: "success",
+          title: gt`Machines hub updated`,
+          description: result.message,
+        });
       }
-      notifyHubChanged();
-      toastManager.add({
-        type: "success",
-        title: gt`Machines hub updated`,
-        description: result.message,
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : gt`Could not update Machines hub.`);
-    } finally {
-      setBusyAction(null);
     }
+    setBusyAction(null);
   }
 
   async function handleReporterToggle(enable: boolean) {
@@ -400,21 +394,20 @@ export function HubSetupDialog({
       const result = JSON.parse(raw) as HubActionResult;
       if (!result.ok) {
         setError(result.error);
-        return;
+      } else {
+        applyStatus(result.status);
+        notifyHubChanged();
+        toastManager.add({
+          type: "success",
+          title: enable
+            ? gt`Health reporting enabled on this device`
+            : gt`Health reporting disabled on this device`,
+        });
       }
-      applyStatus(result.status);
-      notifyHubChanged();
-      toastManager.add({
-        type: "success",
-        title: enable
-          ? gt`Health reporting enabled on this device`
-          : gt`Health reporting disabled on this device`,
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : gt`Could not update reporter.`);
-    } finally {
-      setBusyAction(null);
     }
+    setBusyAction(null);
   }
 
   const local = status?.localHub;
@@ -896,23 +889,22 @@ export function HubSettingsSection({ initialOpen = false }: { readonly initialOp
           title: gt`Could not update Machines hub`,
           description: result.error,
         });
-        return;
+      } else {
+        notifyHubChanged();
+        toastManager.add({
+          type: "success",
+          title: gt`Machines hub updated`,
+          description: result.message,
+        });
       }
-      notifyHubChanged();
-      toastManager.add({
-        type: "success",
-        title: gt`Machines hub updated`,
-        description: result.message,
-      });
     } catch (err) {
       toastManager.add({
         type: "error",
         title: gt`Could not update Machines hub`,
         description: err instanceof Error ? err.message : undefined,
       });
-    } finally {
-      setUpdatingHub(false);
     }
+    setUpdatingHub(false);
   }
 
   useEffect(() => {

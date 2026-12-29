@@ -126,3 +126,21 @@ index b6941e0612..8baec1424a 100644
    {
      id: "mcp-servers",
      title: msg("MCP servers"),
+diff --git a/apps/desktop/vite.config.ts b/apps/desktop/vite.config.ts
+index 86d333ff8bd0035540f734b60b3cc4791f765cbb..97aa50064183c05fd483302ddc7b80e0ab3ee121 100644
+--- a/apps/desktop/vite.config.ts
++++ b/apps/desktop/vite.config.ts
+@@ -233,7 +233,12 @@ export default defineConfig({
+         test: {
+           name: "unit",
+           include: [...defaultInclude, "../../native/kde-snap-shot/src/*.test.ts"],
+-          exclude: ["**/node_modules/**", ...domTests],
++          exclude: [
++            "**/node_modules/**",
++            // Relay's Computer use server ships as plain Node, and `node --test` runs its tests.
++            "resources/computer-use/**",
++            ...domTests,
++          ],
+           setupFiles: [
+             "../../packages/shared/src/testing/longTempDir.ts",
+             "../../packages/shared/src/testing/providerEnv.ts",

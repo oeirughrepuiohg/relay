@@ -844,15 +844,36 @@ index 832de692b9..d42633f0eb 100644
  
  export const RuntimeMode = Schema.Literals(["web", "desktop"]);
 diff --git a/apps/server/src/telemetry/AnalyticsService.test.ts b/apps/server/src/telemetry/AnalyticsService.test.ts
-index 0fd0a7d9d9..c0456ca5f1 100644
+index 0fd0a7d9d9e0a5fc7e4086cf08608871dc9d9e7c..35d7050636d79f7b9908feadc381360ebb7a4d27 100644
 --- a/apps/server/src/telemetry/AnalyticsService.test.ts
 +++ b/apps/server/src/telemetry/AnalyticsService.test.ts
-@@ -119,6 +119,28 @@ const TURN = {
+@@ -15,6 +15,7 @@ import type * as HttpClientRequest from "effect/http/HttpClientRequest";
+ import * as HttpClientResponse from "effect/http/HttpClientResponse";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ 
++import { vi } from "vite-plus/test";
+ import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+ import { sendingTelemetryTier } from "@t3tools/contracts/server";
+ import type { ServerSettings as Settings } from "@t3tools/contracts/settings";
+@@ -118,7 +119,41 @@ const TURN = {
+   prompt: "never listed, so never sent",
  };
  
++// Relay builds never send to T3. The other tests cover upstream's own build.
++const build = vi.hoisted(() => ({ relay: false }));
++vi.mock("../config.ts", async (original) => ({
++  ...(await original<typeof import("../config.ts")>()),
++  isRelayServerBuild: () => build.relay,
++}));
++
  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService", (it) => {
-+  it.effect("Relay keeps saved telemetry preferences without posting usage", () =>
++  it.effect.each([
++    { relayBuild: true, env: {} },
++    { relayBuild: false, env: { T3CODE_RELAY: "1" } },
++  ])("Relay keeps saved telemetry preferences without posting usage (%j)", ({ relayBuild, env }) =>
 +    Effect.gen(function* () {
++      build.relay = relayBuild;
++      yield* Effect.addFinalizer(() => Effect.sync(() => (build.relay = false)));
 +      for (const telemetryTier of ["minimal", "full"] as const) {
 +        const batches = yield* sentBy(
 +          (analytics) =>
@@ -864,7 +885,7 @@ index 0fd0a7d9d9..c0456ca5f1 100644
 +              yield* analytics.flush;
 +            }),
 +          {
-+            env: { T3CODE_RELAY: "1", T3CODE_TELEMETRY_TIER: "full" },
++            env: { ...env, T3CODE_TELEMETRY_TIER: "full" },
 +            settings: { telemetryTier },
 +          },
 +        );
@@ -6124,3 +6145,181 @@ index 70ff633419..3acf9bab66 100644
    if (T3CODE_TRUE.includes(read("DO_NOT_TRACK"))) return locked("off", "DO_NOT_TRACK");
    const enabled = read("T3CODE_TELEMETRY_ENABLED");
    if (T3CODE_FALSE.includes(enabled)) return locked("off", "T3CODE_TELEMETRY_ENABLED");
+diff --git a/apps/desktop/src/backend/DesktopBackendConfiguration.test.ts b/apps/desktop/src/backend/DesktopBackendConfiguration.test.ts
+index 67b206adff4f32a21a0889066d696487e8277f7e..55dc62ccd247393076b6d8329c37245280836eaf 100644
+--- a/apps/desktop/src/backend/DesktopBackendConfiguration.test.ts
++++ b/apps/desktop/src/backend/DesktopBackendConfiguration.test.ts
+@@ -674,7 +674,7 @@ describe("DesktopBackendConfiguration", () => {
+         assert.equal(config.env.T3CODE_OTLP_PROTOCOL, "http/protobuf");
+         assert.equal(
+           config.env.WSLENV,
+-          "GOPATH/p:OPENAI_API_KEY/u:EMPTY::AZURE_DEVOPS_EXT_PAT/u:T3CODE_DESKTOP_HOST_SCOPE:ANTHROPIC_API_KEY:T3CODE_OTLP_HEADERS:T3CODE_OTLP_PROTOCOL",
++          "GOPATH/p:OPENAI_API_KEY/u:EMPTY::AZURE_DEVOPS_EXT_PAT/u:T3CODE_DESKTOP_HOST_SCOPE:T3CODE_RELAY:ANTHROPIC_API_KEY:T3CODE_OTLP_HEADERS:T3CODE_OTLP_PROTOCOL",
+         );
+       }).pipe(
+         Effect.provide(
+diff --git a/apps/desktop/src/updates/updatesTestHarness.ts b/apps/desktop/src/updates/updatesTestHarness.ts
+index f15e0a50585d23fc13b88a6960a2e385d047dd71..97aca8b2164b9ea544c91bd1a3a653d2aea62295 100644
+--- a/apps/desktop/src/updates/updatesTestHarness.ts
++++ b/apps/desktop/src/updates/updatesTestHarness.ts
+@@ -27,6 +27,8 @@ import * as DesktopUpdates from "./DesktopUpdates.ts";
+ export const flushCallbacks = Effect.yieldNow;
+ 
+ export interface UpdatesHarnessOptions {
++  /** Runs as a Relay build, which only has Nightly. */
++  readonly relay?: boolean;
+   readonly checkForUpdates?: Effect.Effect<
+     void,
+     ElectronUpdater.ElectronUpdaterCheckForUpdatesError
+@@ -203,7 +205,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+         : [stubBackendInstance]),
+   );
+ 
+-  const layerEnvironment = DesktopEnvironment.layer({
++  const layerBrandedEnvironment = DesktopEnvironment.layer({
+     dirname: "/repo/apps/desktop/src",
+     homeDirectory: `/tmp/t3-desktop-updates-home-${process.pid}`,
+     platform: options.platform ?? "darwin",
+@@ -227,6 +229,16 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+       ),
+     ),
+   );
++  // Without `relay`, tests cover the updater both apps share, Stable track included.
++  const layerEnvironment = Layer.effect(
++    DesktopEnvironment.DesktopEnvironment,
++    Effect.map(DesktopEnvironment.DesktopEnvironment, (environment) => ({
++      ...environment,
++      branding: options.relay
++        ? environment.branding
++        : { ...environment.branding, baseName: "Not Relay" },
++    })),
++  ).pipe(Layer.provide(layerBrandedEnvironment));
+ 
+   let testSettings: DesktopAppSettings.DesktopSettings = {
+     ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+diff --git a/apps/server/src/cloud/relayTracing.test.ts b/apps/server/src/cloud/relayTracing.test.ts
+index 73f6042f99c8ca9b9a7307ab899e6b3bf8e7d90b..859207bb29368adf4165ea94881e6c9a1d09e8e6 100644
+--- a/apps/server/src/cloud/relayTracing.test.ts
++++ b/apps/server/src/cloud/relayTracing.test.ts
+@@ -1,4 +1,5 @@
+ import { assert, it } from "@effect/vitest";
++import { vi } from "vite-plus/test";
+ import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+ import * as RelayTracing from "@t3tools/shared/relayTracing";
+ import * as Effect from "effect/Effect";
+@@ -9,6 +10,13 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
+ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+ import { allowedFor, relayLayer } from "./relayTracing.ts";
+ 
++// Relay builds never send to T3. The other tests cover upstream's own build.
++const build = vi.hoisted(() => ({ relay: false }));
++vi.mock("../config.ts", async (original) => ({
++  ...(await original<typeof import("../config.ts")>()),
++  isRelayServerBuild: () => build.relay,
++}));
++
+ const tracesTo = (policy?: ManagedPolicyDocument) =>
+   Effect.service(RelayTracing.RelayClientTracer).pipe(
+     Effect.provide(
+@@ -34,6 +42,15 @@ it.effect("a policy with telemetry off stops relay tracing to T3 Connect", () =>
+   }),
+ );
+ 
++it.effect("a Relay build never traces to T3 Connect", () =>
++  Effect.gen(function* () {
++    build.relay = true;
++    yield* Effect.addFinalizer(() => Effect.sync(() => (build.relay = false)));
++    assert.isFalse(yield* tracesTo());
++    assert.isFalse(allowedFor({}, undefined, "full"));
++  }),
++);
++
+ it("reports the server's relay tracing policy to clients", () => {
+   assert.isTrue(allowedFor({}, undefined));
+   assert.isFalse(allowedFor({ T3CODE_TELEMETRY_ENABLED: "false" }, undefined));
+diff --git a/apps/web/src/bundledDev.test.ts b/apps/web/src/bundledDev.test.ts
+index 51e0ce030150719fd4173f1ceb9fc6f54d403068..d5bd012e7c1d53fe3cfb62ff79549dfdc8904b26 100644
+--- a/apps/web/src/bundledDev.test.ts
++++ b/apps/web/src/bundledDev.test.ts
+@@ -31,6 +31,7 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
+       "src/bootstrap.ts",
+       "src/lib/bootError.ts",
+       "src/lib/chunkReloadGuard.ts",
++      "src/legalLinks.ts",
+     ]) {
+       await NodeFSP.copyFile(new URL(`../${file}`, import.meta.url), NodePath.join(root, file));
+     }
+diff --git a/apps/web/src/components/ChatView.browser.test.tsx b/apps/web/src/components/ChatView.browser.test.tsx
+index 7025f64dfbe08497f72e8f14ca2319a293f94f17..6f09420f3bbae6932bca99f61a5d94e58b64adef 100644
+--- a/apps/web/src/components/ChatView.browser.test.tsx
++++ b/apps/web/src/components/ChatView.browser.test.tsx
+@@ -1856,7 +1856,9 @@ it("a tool call's start and finish reach the timeline without rendering the chat
+     command(id, index + 3, "completed");
+   }
+   await vi.waitFor(() => expect(delivered()).toContainEqual(["second", "completed"]));
+-  await expect.element(page.getByText("Ran ls")).toBeVisible();
++  // Relay gives each command its own row, where upstream groups both as "Ran ls".
++  await expect.element(page.getByText("ls first", { exact: true })).toBeVisible();
++  await expect.element(page.getByText("ls second", { exact: true })).toBeVisible();
+   expect(renders, "ChatView rendered for a tool status change").not.toHaveBeenCalled();
+ });
+ 
+diff --git a/apps/web/src/lib/runtime.test.ts b/apps/web/src/lib/runtime.test.ts
+index 2225d30b7dc9b8d08b37c3cecacc944e974c2008..ceaffde89a6c9ba08f8b1b4530dd7e2ffd3307c9 100644
+--- a/apps/web/src/lib/runtime.test.ts
++++ b/apps/web/src/lib/runtime.test.ts
+@@ -1,12 +1,23 @@
+-import { afterEach, describe, expect, it, vi } from "@effect/vitest";
++import { afterEach, describe, expect, it } from "@effect/vitest";
+ import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
+ import * as Effect from "effect/Effect";
+ import * as Tracer from "effect/Tracer";
++import { vi } from "vite-plus/test";
+ // Load the runtime's module graph once at collection, outside the per-test timeout;
+ // each case re-evaluates it from that cache after vi.resetModules().
+ import "./runtime";
+ 
++// Relay builds never send to T3. The other cases cover upstream's own build.
++const build = vi.hoisted(() => ({ relay: false }));
++vi.mock("../branding", async (original) => ({
++  ...(await original<typeof import("../branding")>()),
++  get IS_RELAY_BUILD() {
++    return build.relay;
++  },
++}));
++
+ afterEach(() => {
++  build.relay = false;
+   vi.unstubAllEnvs();
+   vi.unstubAllGlobals();
+ });
+@@ -45,6 +56,12 @@ describe("web runtime relay telemetry policy", () => {
+       desktopBridge: { getRelayTelemetryEnabled: answers(null, false, true) },
+       exports: false,
+     },
++    {
++      surface: "desktop enabled in a Relay build",
++      desktopBridge: { getRelayTelemetryEnabled: () => true },
++      relay: true,
++      exports: false,
++    },
+     {
+       surface: "browser before its server has answered",
+       desktopBridge: undefined,
+@@ -58,6 +75,7 @@ describe("web runtime relay telemetry policy", () => {
+     },
+   ])("applies $surface before the first relay span", async (surface) => {
+     const { desktopBridge, exports } = surface;
++    build.relay = "relay" in surface;
+     vi.resetModules();
+     vi.stubEnv("T3CODE_TELEMETRY_ENABLED", "false");
+     vi.stubEnv("T3CODE_OTEL_SDK_DISABLED", "true");
+@@ -67,7 +85,7 @@ describe("web runtime relay telemetry policy", () => {
+     vi.stubEnv("VITE_RELAY_OTLP_TRACES_TOKEN", "test-token");
+     vi.stubEnv("VITE_HOSTED_APP_URL", "https://app.example.test");
+     vi.stubGlobal("window", {
+-      desktopBridge,
++      desktopBridge: desktopBridge && { ...desktopBridge, getAppBranding: () => null },
+       location: "location" in surface ? surface.location : undefined,
+     });
+     const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));

@@ -84,19 +84,15 @@ export function ComputerUseSection({
   if (status?.supported !== true) return null;
   const save = async (enabled: boolean, nextAccess: Access) => {
     setSaving(true);
-    try {
-      await onSave({
-        enabled,
-        transport: {
-          type: "stdio",
-          command: status.command,
-          args: [],
-          env: [{ name: ACCESS_VARIABLE, value: nextAccess, sensitive: false }],
-        },
-      });
-    } finally {
-      setSaving(false);
-    }
+    await onSave({
+      enabled,
+      transport: {
+        type: "stdio",
+        command: status.command,
+        args: [],
+        env: [{ name: ACCESS_VARIABLE, value: nextAccess, sensitive: false }],
+      },
+    }).finally(() => setSaving(false));
   };
   const disabled = !canEdit || saving;
   const accessLabels = { ask: gt`Ask first`, full: gt`Full access` };

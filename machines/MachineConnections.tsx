@@ -605,41 +605,42 @@ function DiscoveredTailscaleSection({
     setReview(items);
   }
 
+  async function connectCandidate(item: Candidate) {
+    const target = parseManualDesktopSshTarget(item, m);
+    const result = await connect({ target, label: item.name });
+    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+    choose(item.id, result.value);
+    setErrors((old) => ({ ...old, [item.id]: "" }));
+  }
+
   // Freeze reviewed destinations so live refreshes cannot swap approved SSH targets mid-flight.
   async function provision() {
     if (inFlight.current || !review) return;
     inFlight.current = true;
     const failed: Candidate[] = [];
     let succeededAny = false;
-    try {
-      for (const item of review) {
-        if (!selected.includes(item.id)) continue;
-        setBusy(item.name);
-        try {
-          const target = parseManualDesktopSshTarget(item, m);
-          const result = await connect({ target, label: item.name });
-          if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-          choose(item.id, result.value);
-          setErrors((old) => ({ ...old, [item.id]: "" }));
-          succeededAny = true;
-        } catch (error) {
-          failed.push(item);
-          setErrors((old) => ({
-            ...old,
-            [item.id]: formatDesktopSshConnectionError(error, m),
-          }));
-        }
+    for (const item of review) {
+      if (!selected.includes(item.id)) continue;
+      setBusy(item.name);
+      try {
+        await connectCandidate(item);
+        succeededAny = true;
+      } catch (error) {
+        failed.push(item);
+        setErrors((old) => ({
+          ...old,
+          [item.id]: formatDesktopSshConnectionError(error, m),
+        }));
       }
-      if (failed.length === 0) {
-        setReview(null);
-        if (succeededAny) onConnected();
-      } else {
-        setReview(failed);
-        setSelected(failed.map((item) => item.id));
-      }
-    } finally {
-      setBusy("");
-      inFlight.current = false;
+    }
+    setBusy("");
+    inFlight.current = false;
+    if (failed.length === 0) {
+      setReview(null);
+      if (succeededAny) onConnected();
+    } else {
+      setReview(failed);
+      setSelected(failed.map((item) => item.id));
     }
   }
 

@@ -115,6 +115,8 @@ python3 tree.py save ../relay-tree        # write your edits back to the patches
 
 `check` needs `vp install` in the folder first, and Chromium: `node apps/web/node_modules/playwright/cli.js install --only-shell chromium`.
 
+On a Mac, two of upstream's Claude process tests time out, because macOS hides the environment of Apple's own `sleep`. They pass with another `sleep` first in `PATH`, such as the one from GNU coreutils.
+
 `save` puts an edit in the last patch that touches the file. For a file no patch touches yet, name one with `--into settings`. To see edits you haven't saved, run `git diff refs/relay/branded` in the folder. Nothing is written unless the result assembles to exactly the folder you edited.
 
 To move to a newer upstream commit, start from a freshly assembled folder:

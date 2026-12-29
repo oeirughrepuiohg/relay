@@ -63,6 +63,7 @@ ADDED = {
 }
 # Left out by --no-tests, which packaging uses: everything under resources/ ships in the app.
 ADDED_TESTS = {
+    "relayUpdates.test.ts": "apps/desktop/src/updates",
     "machines/machineFeed.test.ts": METHODS,
     "machines/cloudAgents.test.ts": METHODS,
     "machines/cloudAgentsService.ts": METHODS,  # Run from this repo, never shipped; here to be type checked.
@@ -116,7 +117,7 @@ def added_files(tests):
 def fingerprint(overlay, tests):
     """Changes when anything the tree is assembled from changes."""
     digest = hashlib.sha256()
-    names = ["upstream", "brand.py", "icons", *(f"{name}.patch" for name in PATCHES), *added_files(tests)]
+    names = ["upstream", "brand.py", "translations.py", "icons", *(f"{name}.patch" for name in PATCHES), *added_files(tests)]
     for name in names:
         path = overlay / name
         files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())

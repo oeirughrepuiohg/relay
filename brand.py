@@ -16,7 +16,12 @@ root = Path(__file__).parent
 for app in ("apps/web", "apps/desktop"):
     keep_translations(app, brand)
 for directory in ("apps/server/src/config.ts", "apps/web/src", "apps/desktop/src", "apps/web/public", "apps/web/index.html",
-                  "apps/desktop/resources/installer.nsh", "scripts/build-desktop-artifact.ts"):
+                  "apps/desktop/resources/installer.nsh", "scripts/build-desktop-artifact.ts",
+                  # The rest of packages/ keeps upstream's name. keep_translations covers any message branded here.
+                  "packages/client-runtime/src/contractLabels.ts", "packages/contracts/src/managedPolicy.ts",
+                  "packages/client-runtime/src/state/projectRemoval.ts",
+                  # These expect the messages above.
+                  "apps/server/src/cli/update.test.ts", "apps/server/src/cloud/selfUpdate.test.ts"):
     base = Path(directory)
     for p in base.rglob("*") if base.is_dir() else [base]:
         if p.suffix not in (".ts", ".tsx", ".html", ".webmanifest", ".json", ".jsx", ".nsh"):
@@ -25,6 +30,12 @@ for directory in ("apps/server/src/config.ts", "apps/web/src", "apps/desktop/src
         result = brand(s)
         if p.name == "DesktopEnvironment.ts":
             result = result.replace('"com.t3tools.t3code', '"io.github.oeirughrepuiohg.relay')
+        if p.name in ("DesktopUpdates.ts", "updatesTestHarness.ts"):
+            # The updater asks dpkg whether it owns this app, under the package name set below.
+            result = result.replace("/var/lib/dpkg/info/t3code.list", "/var/lib/dpkg/info/relay-desktop.list")
+        if p.name == "DesktopUpdates.test.ts":
+            # Squirrel keeps its state in a folder named after the macOS app id.
+            result = result.replace("/com.t3tools.t3code.ShipIt/", "/io.github.oeirughrepuiohg.relay.ShipIt/")
         if p.name == "build-desktop-artifact.ts":
             # Electron uses the package name for the shared catalog’s macOS Keychain storage.
             result = (result.replace('const DESKTOP_APP_ID = "com.t3tools.t3code"', 'const DESKTOP_APP_ID = "io.github.oeirughrepuiohg.relay"')
@@ -53,6 +64,11 @@ if 'export const serverAppName = "Relay";' not in Path("apps/server/src/config.t
     raise SystemExit("Missing Relay server telemetry lock")
 if '"io.github.oeirughrepuiohg.relay"' not in Path("apps/desktop/src/app/DesktopEnvironment.ts").read_text():
     raise SystemExit("Missing Relay Windows AppUserModelId branding")
+if "/var/lib/dpkg/info/relay-desktop.list" not in Path("apps/desktop/src/updates/DesktopUpdates.ts").read_text():
+    raise SystemExit("Missing Relay Linux package name in the updater")
+for path in ("packages/client-runtime/src/contractLabels.ts", "packages/contracts/src/managedPolicy.ts"):
+    if "manages Relay updates" not in Path(path).read_text():
+        raise SystemExit(f"Missing Relay name in managed update messages: {path}")
 installer_nsh = Path("apps/desktop/resources/installer.nsh").read_text()
 if "'Relay (Nightly)'" not in installer_nsh or "T3 Code" in installer_nsh:
     raise SystemExit("Missing Relay Windows installer branding")
