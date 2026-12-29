@@ -925,7 +925,7 @@ index ae88ce8274..c32c7dc7da 100644
      let runningAgents = 0;
      let releaseAgent!: () => void;
 diff --git a/apps/desktop/src/window/QuitHold.ts b/apps/desktop/src/window/QuitHold.ts
-index 26bff20879..d45a979da4 100644
+index 26bff2087974f662d673faa9e21bba979ba4e6b9..ae5b426f9d0733e13f371d5be2672dc5ac698451 100644
 --- a/apps/desktop/src/window/QuitHold.ts
 +++ b/apps/desktop/src/window/QuitHold.ts
 @@ -1,10 +1,10 @@
@@ -941,6 +941,71 @@ index 26bff20879..d45a979da4 100644
  export const QUIT_DOUBLE_PRESS_MS = 500;
  // An auto-repeat keydown or the system key state proves the hold: macOS drops a letter keyUp
  // while Command is down, so a release-based timer would quit anyway. Once held, quitting waits
+@@ -13,6 +13,8 @@ const QUIT_HOLD_RELEASE_GRACE_MS = 600;
+ // A slow repeat rate can exceed the fixed grace. Waiting for two observed
+ // cadences keeps the timer behind the next repeat without slowing normal rates.
+ const QUIT_HOLD_REPEAT_CADENCE_MULTIPLIER = 2;
++// How often a hold asks the system about a release that macOS never sends the app.
++const QUIT_HOLD_RELEASE_POLL_MS = 50;
+ 
+ export interface QuitHoldKeyInput {
+   readonly type: string;
+@@ -40,6 +42,7 @@ export function makeQuitShortcutHandler(
+ ): (event: { preventDefault: () => void }, input: QuitHoldKeyInput) => void {
+   const modifierKey = options.platform === "darwin" ? "meta" : "control";
+   let watchdog: NodeJS.Timeout | undefined;
++  let releasePoll: NodeJS.Timeout | undefined;
+   let holding = false;
+   let mode: QuitConfirmationMode | undefined;
+   let notified = false;
+@@ -60,6 +63,11 @@ export function makeQuitShortcutHandler(
+     }
+   };
+ 
++  const clearReleasePoll = () => {
++    clearInterval(releasePoll);
++    releasePoll = undefined;
++  };
++
+   const release = (cancelPendingMode = true, keepDoublePressHint = false) => {
+     if (cancelPendingMode) generation += 1;
+     if (!holding && !notified) return;
+@@ -73,6 +81,7 @@ export function makeQuitShortcutHandler(
+ 
+     mode = undefined;
+     clearWatchdog();
++    clearReleasePoll();
+     if (notified) {
+       notified = false;
+       options.notify({ state: "up" });
+@@ -97,8 +106,19 @@ export function makeQuitShortcutHandler(
+     }, quietPeriodMs);
+   };
+ 
++  // Ends the hint as soon as the key is let go, instead of when the hold time is up.
++  const watchForRelease = () => {
++    // Only a hold the system has reported can end: an unreadable keyboard never reports one.
++    let seenHeld = isStillHeld();
++    releasePoll = setInterval(() => {
++      if (isStillHeld()) seenHeld = true;
++      else if (seenHeld) release(false);
++    }, QUIT_HOLD_RELEASE_POLL_MS);
++  };
++
+   const completeHold = () => {
+     armed = false;
++    clearReleasePoll();
+     quitOnRelease = true;
+     options.concealWindow();
+     quitAfterQuietPeriod();
+@@ -227,6 +247,7 @@ export function makeQuitShortcutHandler(
+           if (isStillHeld()) completeHold();
+           else watchdog = setTimeout(release, QUIT_HOLD_RELEASE_GRACE_MS);
+         }, QUIT_HOLD_DURATION_MS);
++        watchForRelease();
+       },
+       () => {
+         if (generation !== pressGeneration) return;
 diff --git a/apps/web/src/components/QuitHoldOverlay.tsx b/apps/web/src/components/QuitHoldOverlay.tsx
 index 61a04698e6..821b894992 100644
 --- a/apps/web/src/components/QuitHoldOverlay.tsx
@@ -1087,3 +1152,27 @@ index add08efd3b..a3256ecbe3 100644
  export type QuitShortcutHintEvent =
    | { readonly state: "down"; readonly mode: Exclude<QuitConfirmationMode, "direct"> }
    | { readonly state: "up" };
+diff --git a/apps/desktop/src/window/QuitHold.test.ts b/apps/desktop/src/window/QuitHold.test.ts
+index e239c5bdf8b38198d2c3f991c0ddec27999afe6a..8822570bd5f4f3968bd44b52dd1555025dab607a 100644
+--- a/apps/desktop/src/window/QuitHold.test.ts
++++ b/apps/desktop/src/window/QuitHold.test.ts
+@@ -144,6 +144,19 @@ describe("makeQuitShortcutHandler", () => {
+     expect(harness.quit).not.toHaveBeenCalled();
+   });
+ 
++  it("ends the hint as soon as a release that macOS drops is seen", async () => {
++    const harness = makeHarness({ mode: "hold" });
++    await harness.send(makeInput({}));
++    await vi.advanceTimersByTimeAsync(QUIT_HOLD_DURATION_MS / 4);
++    expect(harness.notifications).toEqual([{ state: "down", mode: "hold" }]);
++    harness.releaseUnseen();
++    await vi.advanceTimersByTimeAsync(100);
++
++    expect(harness.notifications.at(-1)).toEqual({ state: "up" });
++    await vi.advanceTimersByTimeAsync(QUIT_HOLD_DURATION_MS * 3);
++    expect(harness.quit).not.toHaveBeenCalled();
++  });
++
+   it("quits after a full hold when macOS sends no key repeats", async () => {
+     const harness = makeHarness({ mode: "hold" });
+     await harness.send(makeInput({}));
