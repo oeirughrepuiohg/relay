@@ -499,6 +499,9 @@ def resolve_bind_host(explicit_host: str | None = None) -> str:
     raise SystemExit("cannot determine Tailscale IP; start Tailscale or set HUB_HOST")
 
 
+SHUTDOWN_GRACE_SECONDS = 5
+
+
 def run(host: str | None = None, port: int | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     bind_host = resolve_bind_host(host)
@@ -524,7 +527,15 @@ def run(host: str | None = None, port: int | None = None) -> None:
         threading.Thread(target=_self_reporter_loop, daemon=True).start()
     global _active_server, _restart_requested
     _restart_requested = False
-    config = uvicorn.Config(TailnetGuard(app, logins), host=bind_host, port=bind_port, log_level="warning")
+    # Agents hold MCP streams open indefinitely, so shutdown must not wait for them: after a
+    # self-update that would leave the hub refusing connections and never restarting.
+    config = uvicorn.Config(
+        TailnetGuard(app, logins),
+        host=bind_host,
+        port=bind_port,
+        log_level="warning",
+        timeout_graceful_shutdown=SHUTDOWN_GRACE_SECONDS,
+    )
     server_obj = uvicorn.Server(config)
     _active_server = server_obj
     try:

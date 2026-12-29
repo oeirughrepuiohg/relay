@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import socket
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import report
-from relay_machines import service_ctl, tailnet, updater
+from relay_machines import hub, service_ctl, tailnet, updater
 from relay_machines._lock import file_lock
 
 
@@ -152,6 +156,42 @@ class ReporterTests(unittest.TestCase):
         self.assertIsInstance(snap["memory"], dict)
         self.assertIsInstance(snap["load"], list)
         self.assertIsInstance(snap["collected_at"], int)
+
+
+class HubShutdownTests(unittest.TestCase):
+    def test_restart_does_not_wait_for_open_connections(self) -> None:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        node = {"login": "owner@example.com", "name": "desk", "ips": ["127.0.0.1"]}
+        with (
+            tempfile.TemporaryDirectory() as data,
+            mock.patch.dict(os.environ, {"RELAY_MACHINES_DB": f"{data}/devices.json", "HUB_SELF_REPORT": "0"}),
+            mock.patch.object(hub, "_allowed_logins", return_value={"owner@example.com"}),
+            mock.patch.object(hub, "_watchdog"),
+            mock.patch.object(hub, "SHUTDOWN_GRACE_SECONDS", 1),
+            mock.patch.object(hub.tailnet, "self_info", return_value={}),
+            mock.patch.object(hub.tailnet, "whois", return_value=node),
+            mock.patch.object(os, "execv") as execv,
+        ):
+            server = threading.Thread(target=hub.run, args=("127.0.0.1", port), daemon=True)
+            server.start()
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    held = socket.create_connection(("127.0.0.1", port), timeout=1)
+                    break
+                except OSError:
+                    self.assertLess(time.monotonic(), deadline, "hub did not start")
+                    time.sleep(0.05)
+            with held:
+                # A request whose body never arrives stays in flight, like an agent's open stream.
+                held.sendall(b"POST /report HTTP/1.1\r\nHost: hub\r\nContent-Length: 10\r\n\r\n")
+                time.sleep(0.3)
+                hub._schedule_server_restart(0)
+                server.join(10)
+                self.assertFalse(server.is_alive(), "hub is still waiting on the open connection")
+            execv.assert_called_once()
 
 
 class UpdaterTests(unittest.TestCase):
