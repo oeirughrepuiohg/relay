@@ -1,11 +1,10 @@
 import type { AccessClientRow } from "@t3tools/client-runtime/access-matrix";
-import { T } from "gt-react";
 import type { ComponentProps } from "react";
 
 import { AccessState, ClientName } from "./AccessClientsSettings";
 import { type SettingsSection, SettingsSearchTarget } from "./settingsLayout";
 
-/** Stands in for upstream's Clients section, as a part of the machines list. */
+/** Stands in for upstream's Clients section, inside the Machines page's own fold. */
 export function PairedClientsSection({
   id,
   headerAction,
@@ -13,10 +12,7 @@ export function PairedClientsSection({
 }: ComponentProps<typeof SettingsSection> & { readonly id: string }) {
   return (
     <SettingsSearchTarget id={id} className="divide-y divide-border/50">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/25 px-3 py-2 text-xs font-medium text-muted-foreground sm:px-4">
-        <T>Paired devices &amp; links</T>
-        {headerAction}
-      </div>
+      <div className="px-3 py-2 not-has-[button]:hidden sm:px-4">{headerAction}</div>
       {children}
     </SettingsSearchTarget>
   );

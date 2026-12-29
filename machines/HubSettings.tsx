@@ -6,7 +6,6 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   PlayIcon,
-  RadioIcon,
   RefreshCwIcon,
   ServerIcon,
   SquareIcon,
@@ -31,7 +30,6 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
-import { SettingsGroup } from "./SettingsGroup";
 import { SettingsSearchTarget } from "./settingsLayout";
 import { refreshRelayThemeSync } from "./themeSync";
 
@@ -864,17 +862,7 @@ export function HubSettingsSection({ initialOpen = false }: { readonly initialOp
   const gt = useGT();
   const [status, setStatus] = useState<HubStatusPayload | null>(null);
   const [dialogOpen, setDialogOpen] = useState(initialOpen);
-  const [copiedMcp, setCopiedMcp] = useState(false);
   const [updatingHub, setUpdatingHub] = useState(false);
-
-  const { copyToClipboard: copyMcp } = useCopyToClipboard({
-    onCopy: () => {
-      setCopiedMcp(true);
-      setTimeout(() => setCopiedMcp(false), 1800);
-      toastManager.add({ type: "success", title: gt`MCP URL copied` });
-    },
-    onError: () => toastManager.add({ type: "error", title: gt`Could not copy MCP URL` }),
-  });
 
   async function handleQuickUpdate() {
     const api = window.relayMachines;
@@ -926,116 +914,49 @@ export function HubSettingsSection({ initialOpen = false }: { readonly initialOp
 
   const connected = status?.configured && status.reachable;
   const localStopped = Boolean(status?.localHub.installed && !status.localHub.running);
-  const dotClass = connected
-    ? "bg-success"
-    : status?.configured
-      ? "bg-warning"
-      : localStopped
-        ? "bg-muted-foreground/50"
-        : "bg-muted-foreground/40";
 
   return (
     <SettingsSearchTarget id="relay-hub">
-      <SettingsGroup>
-        <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-4">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/60 text-foreground">
-              <RadioIcon className="size-4" />
-              <span
-                className={cn(
-                  "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card",
-                  dotClass,
-                )}
-              />
-            </span>
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-sm font-semibold text-foreground">
-                  <T>Machines hub</T>
-                </span>
-                {status?.isHostedHere && status.localHub.installed ? (
-                  <span className="inline-flex items-center rounded-full border border-info/35 bg-info/10 px-1.5 py-0.5 text-2xs font-medium text-info">
-                    <T>This device</T>
-                  </span>
-                ) : null}
-                <span
-                  className={cn(
-                    "inline-flex items-center rounded-full border px-1.5 py-0.5 text-2xs font-medium",
-                    connected
-                      ? "border-success/35 bg-success/10 text-success"
-                      : status?.configured
-                        ? "border-warning/35 bg-warning-surface text-warning-foreground"
-                        : "border-border/70 bg-muted/60 text-muted-foreground",
-                  )}
-                >
-                  {connected
-                    ? gt`Connected`
-                    : localStopped
-                      ? gt`Stopped`
-                      : status?.configured
-                        ? gt`Unavailable`
-                        : gt`Optional`}
-                </span>
-                {connected && status.machinesCount !== null ? (
-                  <span className="text-2xs text-muted-foreground">
-                    {status.machinesCount === 1
-                      ? gt`1 machine`
-                      : gt`${{ count: status.machinesCount }} machines`}
-                  </span>
-                ) : null}
-              </div>
-              <p className="truncate text-xs text-muted-foreground">
-                {connected
-                  ? status.baseUrl
-                  : status?.configured
-                    ? status.error || status.baseUrl
-                    : gt`Always-on alerts, health readings, theme sync, and MCP registry on any Linux, macOS, or Windows host.`}
-              </p>
-            </div>
-          </div>
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="shrink-0 text-sm font-medium">
+            <T>Machines hub</T>
+          </span>
+          <span
+            className={cn(
+              "min-w-0 truncate text-xs",
+              status?.configured && !connected
+                ? "text-warning-foreground"
+                : "text-muted-foreground",
+            )}
+          >
+            {connected
+              ? gt`Connected`
+              : status?.configured
+                ? status.error || gt`Unavailable`
+                : localStopped
+                  ? gt`Stopped`
+                  : gt`Alerts and health readings while your computers are closed`}
+          </span>
+        </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-            {connected && status.updateAvailable && window.relayMachines?.hubUpdate ? (
-              <Button
-                size="xs"
-                variant="default"
-                disabled={updatingHub}
-                onClick={() => void handleQuickUpdate()}
-              >
-                <ArrowUpCircleIcon className="size-3" />
-                {updatingHub ? gt`Updating…` : gt`Update hub`}
-              </Button>
-            ) : null}
-            {connected && status.dashboardUrl ? (
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                onClick={() => openExternalUrl(status.dashboardUrl!)}
-              >
-                <ExternalLinkIcon className="size-3" />
-                <T>Dashboard</T>
-              </Button>
-            ) : null}
-            {connected && status.mcpUrl ? (
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                onClick={() => copyMcp(status.mcpUrl!)}
-              >
-                {copiedMcp ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
-                {copiedMcp ? gt`Copied MCP` : gt`Copy MCP`}
-              </Button>
-            ) : null}
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {connected && status.updateAvailable && window.relayMachines?.hubUpdate ? (
             <Button
               size="xs"
-              variant={connected ? "outline" : "default"}
-              onClick={() => setDialogOpen(true)}
+              variant="default"
+              disabled={updatingHub}
+              onClick={() => void handleQuickUpdate()}
             >
-              {status?.configured || status?.localHub.installed ? gt`Manage hub` : gt`Set up hub`}
+              <ArrowUpCircleIcon className="size-3" />
+              {updatingHub ? gt`Updating…` : gt`Update hub`}
             </Button>
-          </div>
+          ) : null}
+          <Button size="xs" variant="outline" onClick={() => setDialogOpen(true)}>
+            {status?.configured || status?.localHub.installed ? gt`Manage hub` : gt`Set up hub`}
+          </Button>
         </div>
-      </SettingsGroup>
+      </div>
 
       <HubSetupDialog
         open={dialogOpen}

@@ -10,7 +10,13 @@ import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
-function Machines({ setEnabled }: { setEnabled: (id: EnvironmentId, enabled: boolean) => void }) {
+function Machines({
+  setEnabled,
+  target = "",
+}: {
+  setEnabled: (id: EnvironmentId, enabled: boolean) => void;
+  target?: string;
+}) {
   const { environments } = useEnvironments();
   const [open, setOpen] = useState(false);
   return (
@@ -49,7 +55,8 @@ function Machines({ setEnabled }: { setEnabled: (id: EnvironmentId, enabled: boo
       onSetPinned={vi.fn()}
       onRemove={vi.fn()}
       onAddRoute={vi.fn()}
-      routingAndSharing={null}
+      routingAndSharing={<span>Load balancing row</span>}
+      initialHashTarget={target}
     />
   );
 }
@@ -629,8 +636,9 @@ it("shows monitored hub servers in the list without double-counting them in Add 
   });
   try {
     await using screen = await render(<Machines setEnabled={setEnabled} />);
-    await expect.element(screen.getByText("debian-stick")).toBeVisible();
-    await expect.element(screen.getByText("nvr")).toBeVisible();
+    // Only the server that needs attention takes up room; the healthy one is behind one line.
+    await expect.element(screen.getByText("nvr", { exact: true })).toBeVisible();
+    expect(screen.getByText("debian-stick").query()).toBeNull();
     // No jarring inline Automatic select box on auto-monitored servers.
     expect(screen.getByRole("combobox", { name: "Environment for nvr" }).query()).toBeNull();
     // A dismissed alert stays hidden but its machine stays listed, and it can be brought back.
@@ -640,9 +648,11 @@ it("shows monitored hub servers in the list without double-counting them in Add 
     await expect.element(nvrAlert).not.toBeInTheDocument();
     expect(screen.getByText(/1 alert$/).query()).toBeNull();
     await expect.element(screen.getByText("nvr", { exact: true })).toBeVisible();
-    await screen.getByRole("button", { name: "Show 1 dismissed alert" }).click();
+    await screen.getByRole("button", { name: "More machine options" }).click();
+    await page.getByRole("menuitem", { name: "Show 1 dismissed alert" }).click();
     await expect.element(nvrAlert).toBeVisible();
     // Expanding reveals the environment match picker and description.
+    await screen.getByRole("button", { name: /Monitored servers.*1 online/ }).click();
     await screen.getByRole("button", { name: "Inspect debian-stick" }).click();
     await expect.element(screen.getByText("DNS server, always on")).toBeVisible();
     await expect
@@ -659,6 +669,23 @@ it("shows monitored hub servers in the list without double-counting them in Add 
     expect(hubUpdate).toHaveBeenCalledWith("{}");
   } finally {
     localStorage.removeItem("relay:machine-associations:v1");
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the rest of the page closed, and opens the part a settings link points to", async () => {
+  vi.stubGlobal("desktopBridge", { getLocalEnvironmentEnabled: () => true });
+  try {
+    await using screen = await render(<Machines setEnabled={vi.fn()} />);
+    await expect.element(screen.getByRole("button", { name: /Paired devices/ })).toBeVisible();
+    expect(screen.getByText("Load balancing row").query()).toBeNull();
+    await screen.rerender(<Machines setEnabled={vi.fn()} target="load-balancing" />);
+    await expect.element(screen.getByText("Load balancing row")).toBeVisible();
+    const paired = screen.getByRole("button", { name: /Paired devices/ });
+    await expect.element(paired).toHaveAttribute("aria-expanded", "false");
+    await screen.rerender(<Machines setEnabled={vi.fn()} target="all-clients" />);
+    await expect.element(paired).toHaveAttribute("aria-expanded", "true");
+  } finally {
     vi.unstubAllGlobals();
   }
 });
