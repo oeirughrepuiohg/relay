@@ -298,7 +298,7 @@ function InvestigateDialog({
                   instanceEntries={entries}
                   modelOptionsByInstance={modelOptions}
                   isComposerOwned={false}
-                  triggerAriaLabel="Investigation model"
+                  settingLabel="Investigation model"
                   disabled={busy}
                   onInstanceModelChange={(instanceId, model) =>
                     setChosenSelection(pickModelSelection(selection, instanceId, model))

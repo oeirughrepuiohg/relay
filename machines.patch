@@ -1,5 +1,5 @@
 diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopApp.ts
-index 7a5699a0..9e54447a 100644
+index 7a5699a037..9e54447a41 100644
 --- a/apps/desktop/src/app/DesktopApp.ts
 +++ b/apps/desktop/src/app/DesktopApp.ts
 @@ -15,6 +15,8 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
@@ -25,7 +25,7 @@ index 7a5699a0..9e54447a 100644
      Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
    );
 diff --git a/apps/desktop/src/app/DesktopLifecycle.ts b/apps/desktop/src/app/DesktopLifecycle.ts
-index c82952f9..e4971d39 100644
+index c82952f904..e4971d390c 100644
 --- a/apps/desktop/src/app/DesktopLifecycle.ts
 +++ b/apps/desktop/src/app/DesktopLifecycle.ts
 @@ -19,6 +19,7 @@ import * as DesktopShutdown from "./DesktopShutdown.ts";
@@ -46,7 +46,7 @@ index c82952f9..e4971d39 100644
            }
          }).pipe(Effect.withSpan("desktop.lifecycle.windowAllClosed")),
 diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-index dc80c7f9..f6a76db2 100644
+index 8f8789897a..0e03e93d05 100644
 --- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
 +++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
 @@ -11,6 +11,20 @@ import {
@@ -70,7 +70,7 @@ index dc80c7f9..f6a76db2 100644
  import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
  import {
    getHostEnvironmentId,
-@@ -137,6 +151,18 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+@@ -136,6 +150,18 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
    yield* ipc.handle(restartAudioService);
    yield* ipc.handle(getClientSettings);
    yield* ipc.handle(setClientSettings);
@@ -90,7 +90,7 @@ index dc80c7f9..f6a76db2 100644
    yield* ipc.handle(getSnapShotState);
    yield* ipc.handle(setupSnapShot);
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index 81262526..1685c429 100644
+index e70e31cd7d..62e3a63d76 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
 @@ -108,6 +108,21 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
@@ -116,10 +116,10 @@ index 81262526..1685c429 100644
    connectConfig: __T3CODE_BUILD_CONNECT_CONFIG__,
    isCustomFrontend: () => ipcRenderer.sendSync(IpcChannels.IS_CUSTOM_FRONTEND_CHANNEL) === true,
 diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
-index 974704d8..3006c46e 100644
+index 979f2ec593..7559bde1dd 100644
 --- a/apps/web/src/appInit.tsx
 +++ b/apps/web/src/appInit.tsx
-@@ -40,6 +40,7 @@ import {
+@@ -42,6 +42,7 @@ import {
    useComposerDraftStore,
  } from "./composerDraftStore";
  import { environmentCatalog } from "./connection/catalog";
@@ -127,7 +127,7 @@ index 974704d8..3006c46e 100644
  import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
  import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
  import { startThemeBackground } from "./themeBackground";
-@@ -325,6 +326,7 @@ export function startAppServices(): AppRouter {
+@@ -332,6 +333,7 @@ export function startAppServices(): AppRouter {
    startThemeBackground();
    startBrowserChromeThemeSync(router);
    startDefaultThemeAdoption();
@@ -136,7 +136,7 @@ index 974704d8..3006c46e 100644
    startFollowingWorkspaceDefaults();
    startGitHubStarPromptSync();
 diff --git a/apps/web/src/components/settings/AppearanceSettingsPanel.tsx b/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
-index 76633d97..8cd09b54 100644
+index 299bc60189..477d6a3304 100644
 --- a/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
 @@ -39,6 +39,7 @@ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
@@ -147,20 +147,20 @@ index 76633d97..8cd09b54 100644
  
  const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
    artwork: msg("Artwork"),
-@@ -175,6 +176,8 @@ export function AppearanceSettingsPanel() {
+@@ -176,6 +177,8 @@ export function AppearanceSettingsPanel() {
          </div>
        </SettingsSection>
  
 +      <ThemeSyncRow />
 +
-       <SettingsSection id="appearance-interface" title={gt`Interface`}>
+       <SettingsSection {...subsection("appearance-interface")}>
          <SettingsRow
            {...searchableSetting("setting-appearance-contrast")}
 diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
-index f6772c84..893db32b 100644
+index 8692f7be3f..83476815f3 100644
 --- a/apps/web/src/components/settings/ConnectionsSettings.tsx
 +++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
-@@ -153,6 +153,7 @@ import {
+@@ -156,6 +156,7 @@ import {
    LocalEnvironmentMcpUrlRow,
    SavedBackendListRow,
  } from "./SavedEnvironmentRows";
@@ -168,7 +168,7 @@ index f6772c84..893db32b 100644
  import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
  
  const DEFAULT_TAILSCALE_SERVE_PORT = 443;
-@@ -1627,7 +1628,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1657,7 +1658,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
        ) : null}
        <SettingsSection
          {...searchableSetting("remote-environments")}
@@ -177,7 +177,7 @@ index f6772c84..893db32b 100644
          titleAction={
            roomForMap ? (
              <ToggleGroup
-@@ -1666,6 +1667,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1696,6 +1697,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
            </div>
          }
        >
@@ -186,7 +186,7 @@ index f6772c84..893db32b 100644
            <EnvironmentsMap
              footerId={searchableSetting("linked-environments").id}
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index a00f440c..da0f0b2a 100644
+index 017fff200f..c03b72fca7 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
 @@ -120,7 +120,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
@@ -198,8 +198,8 @@ index a00f440c..da0f0b2a 100644
    "/settings/access": msg("Sharing & access"),
    "/settings/secrets": msg("Secrets"),
    "/settings/maintenance": msg("Maintenance"),
-@@ -377,6 +377,20 @@ const SETTINGS_SEARCH_ITEMS = [
-     searchTerms: [msg("Colors & themes"), msg("appearance colors palette custom import")],
+@@ -380,6 +380,20 @@ const SETTINGS_ROWS = [
+     searchTerms: [msg("appearance colors palette custom import")],
      targetId: "appearance",
    },
 +  {
@@ -219,7 +219,7 @@ index a00f440c..da0f0b2a 100644
    {
      // Prefixed because the slider control already owns the `appearance-contrast` id.
      id: "setting-appearance-contrast",
-@@ -1775,9 +1789,16 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1781,9 +1795,16 @@ const SETTINGS_ROWS = [
    },
    {
      id: "remote-environments",
@@ -239,7 +239,7 @@ index a00f440c..da0f0b2a 100644
    {
      id: "load-balancing",
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index 8999090d..b7fb65fc 100644
+index 8999090de9..b7fb65fc93 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
 @@ -47,6 +47,7 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
@@ -270,7 +270,7 @@ index 8999090d..b7fb65fc 100644
          <SidebarUpdateArchitectureWarning />
        </div>
 diff --git a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
-index c69f49a7..2722ea89 100644
+index 5f558940fc..cc150b0b93 100644
 --- a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
 +++ b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
 @@ -50,7 +50,9 @@ type Strained = {
@@ -319,7 +319,7 @@ index c69f49a7..2722ea89 100644
        ))}
      </>
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-index f46d659c..06317ea1 100644
+index c6098a4652..a672cd536c 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 +++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 @@ -410,9 +410,11 @@ function SidebarUpdateControl() {
@@ -349,7 +349,7 @@ index f46d659c..06317ea1 100644
  
    const runEverything = async () => {
 diff --git a/apps/web/src/components/sidebar/UpdateEverythingDialog.tsx b/apps/web/src/components/sidebar/UpdateEverythingDialog.tsx
-index 06786180..d1cdf6e7 100644
+index fe550f663e..07b35daddf 100644
 --- a/apps/web/src/components/sidebar/UpdateEverythingDialog.tsx
 +++ b/apps/web/src/components/sidebar/UpdateEverythingDialog.tsx
 @@ -95,6 +95,7 @@ const APP_LABELS = {
@@ -379,7 +379,7 @@ index 06786180..d1cdf6e7 100644
                            <MiddleTruncate value={row.label} />
                          </span>
 diff --git a/apps/web/src/components/sidebar/updateEverything.logic.ts b/apps/web/src/components/sidebar/updateEverything.logic.ts
-index f9acdb94..87bdfd24 100644
+index f9acdb94e7..87bdfd243f 100644
 --- a/apps/web/src/components/sidebar/updateEverything.logic.ts
 +++ b/apps/web/src/components/sidebar/updateEverything.logic.ts
 @@ -816,12 +816,18 @@ export function collectUpdateEverythingResult(
@@ -477,12 +477,12 @@ index f9acdb94..87bdfd24 100644
    };
  }
 diff --git a/apps/web/src/components/sidebar/useUpdateEverything.ts b/apps/web/src/components/sidebar/useUpdateEverything.ts
-index 57b95148..6fe193d0 100644
+index 58ed0f9207..265c08e207 100644
 --- a/apps/web/src/components/sidebar/useUpdateEverything.ts
 +++ b/apps/web/src/components/sidebar/useUpdateEverything.ts
 @@ -20,6 +20,11 @@ import {
  } from "@t3tools/client-runtime/provider-update-all";
- import { useProviderUpdates } from "../ProviderUpdatesAction";
+ import { useProviderUpdates, useUncheckedProvidersNote } from "../ProviderUpdatesAction";
  import { canUpdateServer, type ServerUpdateOutcome, useServerUpdate } from "../ServerUpdateAction";
 +import {
 +  type RelayHubUpdateOutcome,
@@ -492,10 +492,10 @@ index 57b95148..6fe193d0 100644
  import {
    type ChannelSwitchRelease,
    closeFinishedUpdateRun,
-@@ -116,6 +121,10 @@ export function useUpdateEverything(
-   const providerUpdates = useProviderUpdates();
+@@ -117,6 +122,10 @@ export function useUpdateEverything(
    // A track switch moves app and servers only; provider updates stay a separate choice.
    const providers = channelSwitch ? { machines: [], updateAll: async () => [] } : providerUpdates;
+   const uncheckedProvidersNote = useUncheckedProvidersNote();
 +  const hubUpdate = useRelayHubUpdate(
 +    channelSwitch ? null : localUpdateVersion,
 +    lookUpNewest,
@@ -503,7 +503,7 @@ index 57b95148..6fe193d0 100644
    const updateServer = useServerUpdate();
    const stageServerUpdate = useAtomCommand(serverEnvironment.stageServerUpdate, {
      reportFailure: false,
-@@ -128,14 +137,19 @@ export function useUpdateEverything(
+@@ -129,14 +138,19 @@ export function useUpdateEverything(
        servers: moving,
        skipped,
        providerMachines: providers.machines,
@@ -523,8 +523,8 @@ index 57b95148..6fe193d0 100644
 +    refreshHub: hubUpdate.refresh,
      ...view,
      restarts,
-     run: async ({
-@@ -201,6 +215,14 @@ export function useUpdateEverything(
+     uncheckedProvidersNote: channelSwitch ? null : uncheckedProvidersNote,
+@@ -203,6 +217,14 @@ export function useUpdateEverything(
          { outcomes: ProviderUpdateRunOutcome[]; failure: string | null }
        >();
        const finishedServers: Array<{ label: string; outcome: ServerUpdateOutcome }> = [];
@@ -539,7 +539,7 @@ index 57b95148..6fe193d0 100644
        try {
          const outcome = await runUpdateEverything({
            prepareLocal: () =>
-@@ -276,6 +298,7 @@ export function useUpdateEverything(
+@@ -278,6 +300,7 @@ export function useUpdateEverything(
            waitForServerHandoff: (server, finished) =>
              waitForServerUpdateHandoff(server.environmentId, finished),
          });
@@ -547,7 +547,7 @@ index 57b95148..6fe193d0 100644
          const result = (finished: ReadonlyArray<{ label: string; outcome: ServerUpdateOutcome }>) =>
            collectUpdateEverythingResult(
              {
-@@ -283,6 +306,7 @@ export function useUpdateEverything(
+@@ -285,6 +308,7 @@ export function useUpdateEverything(
                localFailures,
                servers: finished,
                providers: outcome.providers,

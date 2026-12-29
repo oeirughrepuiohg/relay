@@ -1,13 +1,19 @@
 diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopApp.ts
-index 9e54447..7a5699a 100644
+index 9e54447a41..7a5699a037 100644
 --- a/apps/desktop/src/app/DesktopApp.ts
 +++ b/apps/desktop/src/app/DesktopApp.ts
-@@ -17,4 +17,2 @@ import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
+@@ -15,8 +15,6 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
+ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
+ import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
  import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 -import { existsSync } from "node:fs";
 -import { startMachineTray } from "./machineTray.ts";
  import * as DesktopAppActivation from "./DesktopAppActivation.ts";
-@@ -483,8 +481,2 @@ const startup = Effect.gen(function* () {
+ import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
+ import * as DesktopClerk from "./DesktopClerk.ts";
+@@ -481,12 +479,6 @@ const startup = Effect.gen(function* () {
+   );
+   // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.
    yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
 -  const icon = environment.resolveResourcePathCandidates("icon.png").find(path => existsSync(path));
 -  if (icon) {
@@ -16,17 +22,25 @@ index 9e54447..7a5699a 100644
 -    yield* Effect.addFinalizer(() => Effect.sync(stopTray));
 -  }
    yield* bootstrap(backendStarted).pipe(
+     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
+   );
 diff --git a/apps/desktop/src/app/DesktopLifecycle.ts b/apps/desktop/src/app/DesktopLifecycle.ts
-index e4971d3..149f824 100644
+index e4971d390c..149f824126 100644
 --- a/apps/desktop/src/app/DesktopLifecycle.ts
 +++ b/apps/desktop/src/app/DesktopLifecycle.ts
-@@ -21,4 +21,4 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
+@@ -19,8 +19,8 @@ import * as DesktopShutdown from "./DesktopShutdown.ts";
+ import * as ElectronApp from "../electron/ElectronApp.ts";
+ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
  import * as ElectronTheme from "../electron/ElectronTheme.ts";
 -import { hasMachineTray } from "./machineTray.ts";
  import * as ElectronWindow from "../electron/ElectronWindow.ts";
 +import { linuxTrayHostAvailable } from "../window/LinuxTrayHost.ts";
  import * as DesktopState from "./DesktopState.ts";
-@@ -326,3 +326,10 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
+ import * as DesktopWindow from "../window/DesktopWindow.ts";
+ 
+@@ -324,7 +324,14 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
+         Effect.gen(function* () {
+           const app = yield* ElectronApp.ElectronApp;
            const state = yield* DesktopState.DesktopState;
 -          if (environment.platform !== "darwin" && !hasMachineTray() && !(yield* Ref.get(state.quitting))) {
 +          if (environment.platform === "darwin" || (yield* Ref.get(state.quitting))) return;
@@ -38,11 +52,15 @@ index e4971d3..149f824 100644
 +            (environment.platform === "linux" && !(yield* linuxTrayHostAvailable))
 +          ) {
              yield* app.quit;
+           }
+         }).pipe(Effect.withSpan("desktop.lifecycle.windowAllClosed")),
 diff --git a/apps/desktop/src/backend/DesktopBackendConfiguration.ts b/apps/desktop/src/backend/DesktopBackendConfiguration.ts
-index cb2e6c2..5a00542 100644
+index cb2e6c2e20..5a0054278f 100644
 --- a/apps/desktop/src/backend/DesktopBackendConfiguration.ts
 +++ b/apps/desktop/src/backend/DesktopBackendConfiguration.ts
-@@ -10,2 +10,7 @@ import {
+@@ -8,6 +8,11 @@ import {
+   isValidDesktopReadinessProof,
+ } from "@t3tools/shared/desktopReadinessProof";
  import * as HostProcess from "@t3tools/shared/HostProcess";
 +import {
 +  isRelayAppName,
@@ -50,21 +68,37 @@ index cb2e6c2..5a00542 100644
 +  RELAY_RUNTIME_ENV,
 +} from "@t3tools/shared/otelEnvironment";
  import * as Clock from "effect/Clock";
-@@ -549,2 +554,4 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
+ import * as Context from "effect/Context";
+ import * as SecureRandom from "effect/crypto/SecureRandom";
+@@ -547,6 +552,8 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
+     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+     const backendExposure = yield* serverExposure.backendConfig;
      const hostEnv = yield* HostProcess.Environment;
 +    const relay =
 +      isRelayAppName(environment.branding.baseName) || isRelayRuntimeEnvironment(hostEnv);
  
-@@ -591,2 +598,3 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
+     const bootstrap = {
+       mode: "desktop" as const,
+@@ -589,6 +596,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
+         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
+         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
          [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
 +        ...(relay ? { [RELAY_RUNTIME_ENV]: "1" } : {}),
        },
-@@ -626,2 +634,4 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
+       extendEnv: true,
+       bootstrap,
+@@ -624,6 +632,8 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
+   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+   const fileSystem = yield* FileSystem.FileSystem;
    const env = yield* HostProcess.Environment;
 +  const relay =
 +    isRelayAppName(environment.branding.baseName) || isRelayRuntimeEnvironment(env);
  
-@@ -705,4 +715,10 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
+   // wslhost loopback forwarding is unreliable on some Windows hosts; advertise the WSL IP instead.
+   const wslBindHost = "0.0.0.0";
+@@ -703,8 +713,14 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
+   const httpBaseUrl = new URL(`http://${rendererHost}:${input.port}`);
+ 
    const distroArgs = distroForConfig ? ["-d", distroForConfig] : [];
 -  const forwardedEnv: Record<string, string> = { [DESKTOP_HOST_SCOPE_ENV]: input.hostScope };
 -  const forwardedEnvNames: string[] = [DESKTOP_HOST_SCOPE_ENV];
@@ -77,11 +111,15 @@ index cb2e6c2..5a00542 100644
 +    ...(relay ? [RELAY_RUNTIME_ENV] : []),
 +  ];
    for (const name of WSL_FORWARDED_ENV_NAMES) {
+     const value = env[name];
+     if (value !== undefined && value.length > 0) {
 diff --git a/apps/desktop/src/ipc/methods/window.ts b/apps/desktop/src/ipc/methods/window.ts
-index fcd1744..9ed40eb 100644
+index 47c9317382..c07b1dbaf5 100644
 --- a/apps/desktop/src/ipc/methods/window.ts
 +++ b/apps/desktop/src/ipc/methods/window.ts
-@@ -19,3 +19,7 @@ import { resolveEditorCommand } from "@t3tools/shared/editor";
+@@ -15,7 +15,11 @@ import { DatabaseMigrationProgress } from "@t3tools/contracts/server";
+ import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
+ import { resolveEditorCommand } from "@t3tools/shared/editor";
  import * as HostProcess from "@t3tools/shared/HostProcess";
 -import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 +import {
@@ -90,7 +128,11 @@ index fcd1744..9ed40eb 100644
 +  isRelayTracingEnabled,
 +} from "@t3tools/shared/otelEnvironment";
  import * as FileSystem from "effect/FileSystem";
-@@ -141,2 +145,11 @@ export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.instal
+ import * as Path from "effect/Path";
+ import * as Effect from "effect/Effect";
+@@ -125,6 +129,15 @@ export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.instal
+   function* () {
+     const ipc = yield* DesktopIpc.DesktopIpc;
      const env = yield* HostProcess.Environment;
 +    const desktopEnvironment = yield* Effect.serviceOption(
 +      DesktopEnvironment.DesktopEnvironment,
@@ -102,7 +144,11 @@ index fcd1744..9ed40eb 100644
 +        onSome: (environment) => isRelayAppName(environment.branding.baseName),
 +      });
      const policyAllows = yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
-@@ -153,3 +166,7 @@ export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.instal
+       Effect.map((found) => found?.document.limits?.telemetry !== false),
+       Effect.orElseSucceed(() => false),
+@@ -137,7 +150,11 @@ export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.instal
+         handler: () =>
+           shellEnvironment.discoveryFinished.pipe(
              Effect.map((known) =>
 -              !policyAllows || !isRelayTracingEnabled(env) ? false : known ? true : null,
 +              relay || !policyAllows || !isRelayTracingEnabled(env)
@@ -111,15 +157,21 @@ index fcd1744..9ed40eb 100644
 +                  ? true
 +                  : null,
              ),
+           ),
+       }),
 diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
-index 4bf74e7..ffcb65a 100644
+index acaa070e16..293f1cfa2c 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.ts
-@@ -1,2 +1,3 @@
+@@ -1,4 +1,5 @@
  import { usesRelayInstaller, relayStatus, requestRelayUpdate } from "./relayMac.ts";
 +import { isRelayDesktop, resolveDesktopUpdateChannel } from "./updateChannels.ts";
  import {
-@@ -456,2 +457,23 @@ export const make = Effect.gen(function* () {
+   DESKTOP_UPDATE_RESTART_MARKER_FILE,
+   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+@@ -495,11 +496,32 @@ export const make = Effect.gen(function* () {
+   // through such a switch, and never below that release: version order alone cannot tell whether
+   // a Stable knows a Nightly's migrations.
    const releaseFloorRef = yield* Ref.make(Option.none<string>());
 +
 +  const appUpdateYmlConfig = yield* fileSystem
@@ -143,12 +195,17 @@ index 4bf74e7..ffcb65a 100644
 +  const buildChannel = relayDesktop ? "nightly" : desktopUpdateChannelOf(environment.appVersion);
 +
    const updateStateRef = yield* Ref.make<DesktopUpdateState>(
-@@ -460,3 +482,3 @@ export const make = Effect.gen(function* () {
+     createInitialDesktopUpdateState(
+       environment.appVersion,
        environment.runtimeInfo,
 -      environment.defaultDesktopSettings.updateChannel,
 +      resolveDesktopUpdateChannel(relayDesktop, environment.defaultDesktopSettings.updateChannel),
      ),
-@@ -489,14 +511,2 @@ export const make = Effect.gen(function* () {
+   );
+ 
+@@ -527,18 +549,6 @@ export const make = Effect.gen(function* () {
+       }),
+     );
  
 -  const appUpdateYmlConfig = yield* fileSystem
 -    .readFileString(environment.appUpdateYmlPath, "utf-8")
@@ -163,61 +220,101 @@ index 4bf74e7..ffcb65a 100644
 -    );
 -
    // electron-updater uses this marker to install .deb updates with dpkg.
-@@ -512,3 +522,3 @@ export const make = Effect.gen(function* () {
+   const hasDebMarker =
+     environment.platform === "linux" && environment.isPackaged
+@@ -554,7 +564,7 @@ export const make = Effect.gen(function* () {
+     ? yield* dpkgOwnsExecutable()
+     : Option.isSome(config.appImagePath);
  
 -  const relayInstaller = usesRelayInstaller() && policy.feedUrl === undefined;
 +  const relayInstaller = relayInstallerAvailable && policy.feedUrl === undefined;
    const officialFeed = Option.exists(
-@@ -556,3 +566,5 @@ export const make = Effect.gen(function* () {
+     appUpdateYmlConfig,
+     (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
+@@ -597,7 +607,9 @@ export const make = Effect.gen(function* () {
+   const channelBlockedReason = (channel: DesktopUpdateChannel): Option.Option<string> =>
+     channel === "nightly" && !policy.allowNightly
        ? Option.some(
 -          `${policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
 +          relayDesktop
 +            ? (policy.message ?? "Nightly updates are turned off on this machine.")
 +            : `${policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
          )
-@@ -567,5 +579,3 @@ export const make = Effect.gen(function* () {
+       : Option.none();
+ 
+@@ -608,9 +620,7 @@ export const make = Effect.gen(function* () {
+         if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
+         // Manual checks follow the saved track without a reinstall or a downgrade.
          if (manualInstall) return compareSemverVersions(version, environment.appVersion) > 0;
 -        return (
 -          Option.isSome(floor) || desktopUpdateChannelOf(environment.appVersion) === state.channel
 -        );
 +        return Option.isSome(floor) || buildChannel === state.channel;
        }),
-@@ -577,3 +587,2 @@ export const make = Effect.gen(function* () {
+     );
+ 
+@@ -618,7 +628,6 @@ export const make = Effect.gen(function* () {
+   // A track the policy blocks is never named as the one to switch to.
+   const noOfferState = (state: DesktopUpdateState, checkedAt: string) =>
      Effect.map(Ref.get(releaseFloorRef), (floor) => {
 -      const buildChannel = desktopUpdateChannelOf(environment.appVersion);
        if (manualInstall || Option.isSome(floor) || buildChannel === state.channel) {
-@@ -701,4 +710,3 @@ export const make = Effect.gen(function* () {
+         return reduceDesktopUpdateStateOnNoUpdate(state, checkedAt);
+       }
+@@ -742,8 +751,7 @@ export const make = Effect.gen(function* () {
+ 
+       // The release a guarded switch cleared stays on offer until this build leaves its track.
        const switchPending =
 -        state.channel !== desktopUpdateChannelOf(environment.appVersion) &&
 -        Option.isSome(yield* Ref.get(releaseFloorRef));
 +        state.channel !== buildChannel && Option.isSome(yield* Ref.get(releaseFloorRef));
        return yield* runUpdaterCheck(allowDowngrade || switchPending).pipe(
-@@ -826,5 +834,3 @@ export const make = Effect.gen(function* () {
+         Effect.andThen(Ref.set(lastCheckFailedRef, false)),
+         Effect.as(true),
+@@ -867,9 +875,7 @@ export const make = Effect.gen(function* () {
+       if (source === "explicit") {
+         // electron-updater downloads what its last check found, which can be hours old.
          yield* logUpdaterInfo("checking for updates", { reason: "download" });
 -        const checked = yield* runUpdaterCheck(
 -          offered.channel !== desktopUpdateChannelOf(environment.appVersion),
 -        ).pipe(
 +        const checked = yield* runUpdaterCheck(offered.channel !== buildChannel).pipe(
            Effect.as(true),
-@@ -1657,2 +1663,5 @@ export const make = Effect.gen(function* () {
+           // A failed check keeps electron-updater's earlier result, so the known offer still downloads.
+           Effect.catchTags({
+@@ -1737,6 +1743,9 @@ export const make = Effect.gen(function* () {
+       }
+ 
        const settings = yield* desktopSettings.get;
 +      // Relay builds always use nightly, but the shared desktop settings file keeps whatever
 +      // channel another installed desktop app saved there.
 +      const channel = resolveDesktopUpdateChannel(relayDesktop, settings.updateChannel);
        const disabledReason = yield* resolveDisabledReason;
-@@ -1665,4 +1674,4 @@ export const make = Effect.gen(function* () {
+       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
+       yield* Ref.set(
+@@ -1745,8 +1754,8 @@ export const make = Effect.gen(function* () {
+       );
+       yield* setState(
          yield* baseUpdateState(
 -          settings.updateChannel,
 -          Option.orElse(disabledReason, () => channelBlockedReason(settings.updateChannel)),
 +          channel,
 +          Option.orElse(disabledReason, () => channelBlockedReason(channel)),
          ),
-@@ -1686,3 +1695,3 @@ export const make = Effect.gen(function* () {
+       );
+       if (Option.isSome(disabledReason)) {
+@@ -1766,7 +1775,7 @@ export const make = Effect.gen(function* () {
+ 
+       yield* electronUpdater.setAutoDownload(false);
        yield* electronUpdater.setAutoInstallOnAppQuit(false);
 -      yield* applyAutoUpdaterChannel(settings.updateChannel);
 +      yield* applyAutoUpdaterChannel(channel);
        yield* electronUpdater.setDisableDifferentialDownload(
-@@ -1740,2 +1749,8 @@ export const make = Effect.gen(function* () {
+         isArm64HostRunningIntelBuild(environment.runtimeInfo),
+       );
+@@ -1820,6 +1829,12 @@ export const make = Effect.gen(function* () {
+       options?: { readonly minimumVersion?: string | undefined },
+     ) {
        yield* Effect.annotateCurrentSpan({ channel: nextChannel });
 +      if (relayDesktop && nextChannel !== "nightly") {
 +        return yield* new DesktopUpdateChannelManagedError({
@@ -226,18 +323,28 @@ index 4bf74e7..ffcb65a 100644
 +        });
 +      }
        if (Option.isSome(channelBlockedReason(nextChannel))) {
-@@ -1762,2 +1777,3 @@ export const make = Effect.gen(function* () {
+         return yield* new DesktopUpdateChannelManagedError({
+           channel: nextChannel,
+@@ -1842,6 +1857,7 @@ export const make = Effect.gen(function* () {
+       }
+ 
        return yield* Effect.gen(function* () {
 +        const targetChannel = resolveDesktopUpdateChannel(relayDesktop, nextChannel);
          const previousFloor = yield* Ref.getAndSet(
-@@ -1771,4 +1787,4 @@ export const make = Effect.gen(function* () {
+           releaseFloorRef,
+           Option.fromNullishOr(options?.minimumVersion),
+@@ -1851,34 +1867,34 @@ export const make = Effect.gen(function* () {
+         // A build from another track re-checks, so retrying a track switch finds an older release.
+         // So does a retained offer below the new floor, which must not install.
          if (
 -          nextChannel === state.channel &&
 -          nextChannel === desktopUpdateChannelOf(environment.appVersion) &&
 +          targetChannel === state.channel &&
 +          targetChannel === buildChannel &&
            (retained === null || (yield* offerable(retained, state)))
-@@ -1778,11 +1794,15 @@ export const make = Effect.gen(function* () {
+         ) {
+           return state;
+         }
  
 -        yield* desktopSettings.setUpdateChannel(nextChannel).pipe(
 -          Effect.onError(() => Ref.set(releaseFloorRef, previousFloor)),
@@ -260,7 +367,9 @@ index 4bf74e7..ffcb65a 100644
 -        yield* setState(yield* baseUpdateState(nextChannel, disabledReason));
 +        yield* setState(yield* baseUpdateState(targetChannel, disabledReason));
  
-@@ -1792,9 +1812,5 @@ export const make = Effect.gen(function* () {
+         if (Option.isSome(disabledReason) || !(yield* Ref.get(updaterConfiguredRef))) {
+           return yield* Ref.get(updateStateRef);
+         }
  
 -        yield* applyAutoUpdaterChannel(nextChannel);
 +        yield* applyAutoUpdaterChannel(targetChannel);
@@ -272,15 +381,17 @@ index 4bf74e7..ffcb65a 100644
 -        );
 +        yield* checkForUpdates("channel-change", "held", targetChannel !== buildChannel);
          return yield* Ref.get(updateStateRef);
+       }).pipe(Effect.ensuring(finishUpdateAction("channel")));
+     }),
 diff --git a/apps/desktop/src/updates/updateChannels.ts b/apps/desktop/src/updates/updateChannels.ts
-index b07735c..79886aa 100644
+index b07735ceb7..79886aa497 100644
 --- a/apps/desktop/src/updates/updateChannels.ts
 +++ b/apps/desktop/src/updates/updateChannels.ts
-@@ -1 +1,3 @@
+@@ -1,6 +1,40 @@
 +import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 +
  // Preview builds share nightly branding but ship without an update feed.
-@@ -3,2 +5,8 @@ const PRERELEASE_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
+ const PRERELEASE_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
  
 +const RELAY_APP_NAME = "Relay";
 +const RELAY_UPDATE_FEED_OWNER = "oeirughrepuiohg";
@@ -289,7 +400,7 @@ index b07735c..79886aa 100644
 +export const RELAY_DESKTOP_UPDATE_CHANNEL = "nightly" as const satisfies DesktopUpdateChannel;
 +
  export function isNightlyDesktopVersion(version: string): boolean {
-@@ -6 +14,27 @@ export function isNightlyDesktopVersion(version: string): boolean {
+   return PRERELEASE_VERSION_PATTERN.test(version);
  }
 +
 +/**
@@ -318,10 +429,12 @@ index b07735c..79886aa 100644
 +  return relayDesktop ? RELAY_DESKTOP_UPDATE_CHANNEL : requestedChannel;
 +}
 diff --git a/apps/desktop/src/window/DesktopTray.ts b/apps/desktop/src/window/DesktopTray.ts
-index c53d4ab..9fd989c 100644
+index 02c2447d10..7e1723c82e 100644
 --- a/apps/desktop/src/window/DesktopTray.ts
 +++ b/apps/desktop/src/window/DesktopTray.ts
-@@ -14,2 +14,7 @@ import { makeComponentLogger } from "../app/DesktopObservability.ts";
+@@ -12,6 +12,11 @@ import * as DesktopAssets from "../app/DesktopAssets.ts";
+ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+ import { makeComponentLogger } from "../app/DesktopObservability.ts";
  import * as DesktopState from "../app/DesktopState.ts";
 +import {
 +  readMachineSnapshot,
@@ -329,11 +442,19 @@ index c53d4ab..9fd989c 100644
 +  type MachineSnapshot,
 +} from "../app/machineTray.ts";
  import * as ElectronApp from "../electron/ElectronApp.ts";
-@@ -29,2 +34,3 @@ export class DesktopTray extends Context.Service<
+ import * as ElectronWindow from "../electron/ElectronWindow.ts";
+ import { m, onLocaleChange } from "../i18n/messages.ts";
+@@ -28,6 +33,7 @@ export class DesktopTray extends Context.Service<
+ >()("@t3tools/desktop/window/DesktopTray") {}
+ 
  const { logWarning } = makeComponentLogger("desktop-tray");
 +const MACHINE_REFRESH_INTERVAL_MS = 60_000;
  
-@@ -42,3 +48,10 @@ export const make = Effect.gen(function* () {
+ /** @public */
+ export const make = Effect.gen(function* () {
+@@ -41,7 +47,14 @@ export const make = Effect.gen(function* () {
+   const context = yield* Effect.context<never>();
+   const runPromise = Effect.runPromiseWith(context);
    const configureMutex = yield* Semaphore.make(1);
 +  const isMac = environment.platform === "darwin";
 +  const appName = environment.displayName || environment.branding?.baseName || "T3 Code";
@@ -344,7 +465,11 @@ index c53d4ab..9fd989c 100644
 +  let machineRefreshTimer: ReturnType<typeof setInterval> | undefined;
 +  let disposed = false;
  
-@@ -53,39 +66,35 @@ export const make = Effect.gen(function* () {
+   const activate = () => {
+     void runPromise(
+@@ -52,78 +65,106 @@ export const make = Effect.gen(function* () {
+   };
+ 
    const applyContextMenu = (target: Electron.Tray) => {
 -    target.setContextMenu(
 -      Electron.Menu.buildFromTemplate([
@@ -412,12 +537,15 @@ index c53d4ab..9fd989c 100644
 -    if (tray !== null || environment.platform === "darwin") return;
 +  const createTray = Effect.gen(function* () {
      const iconPaths = yield* assets.iconPaths;
-@@ -93,3 +102,3 @@ export const make = Effect.gen(function* () {
+     // Tray icons need a real image; a missing or undecodable asset leaves the
      // feature off so window close keeps its normal quit behavior.
 -    const created = yield* Effect.sync(() => {
 +    return yield* Effect.sync(() => {
        if (environment.platform === "win32") {
-@@ -100,19 +109,52 @@ export const make = Effect.gen(function* () {
+         const icoPath = Option.getOrNull(iconPaths.ico);
+         return icoPath === null ? null : new Electron.Tray(icoPath);
+       }
+       const pngPath = Option.getOrNull(iconPaths.png);
        if (pngPath === null) return null;
 -      const image = Electron.nativeImage.createFromPath(pngPath).resize({ width: 32, height: 32 });
 +      const size = environment.platform === "darwin" ? 18 : 24;
@@ -427,6 +555,7 @@ index c53d4ab..9fd989c 100644
        return image.isEmpty() ? null : new Electron.Tray(image);
      });
 -    if (created === null) {
+-      yield* Ref.set(state.closeToTray, false);
 -      yield* logWarning("no tray icon image is available; close to tray stays off");
 +  });
 +
@@ -481,7 +610,7 @@ index c53d4ab..9fd989c 100644
 +        if (failed !== null) {
 +          yield* Effect.sync(() => failed.destroy()).pipe(
              Effect.catchCause((cleanupCause) =>
-@@ -120,6 +162,6 @@ export const make = Effect.gen(function* () {
+               logWarning("failed to destroy the unfinished tray", { cause: cleanupCause }),
              ),
 -          ),
 -        ),
@@ -492,7 +621,20 @@ index c53d4ab..9fd989c 100644
 +        yield* logWarning("failed to configure the system tray", { cause });
 +      }),
      ),
-@@ -127,17 +169,18 @@ export const make = Effect.gen(function* () {
+   );
+ 
+@@ -132,7 +173,7 @@ export const make = Effect.gen(function* () {
+   const restoreIcon = Effect.gen(function* () {
+     if (tray === null || (yield* linuxTrayIconRegistered)) return;
+     yield* destroyTray;
+-    yield* applyEnabled;
++    yield* reconcile;
+   }).pipe(
+     configureMutex.withPermits(1),
+     Effect.catchCause((cause) =>
+@@ -144,44 +185,89 @@ export const make = Effect.gen(function* () {
+   );
+   yield* Ref.set(state.restoreTrayIcon, restoreIcon);
  
 -  const applyDisabled = Effect.gen(function* () {
 +  const refreshMachines = Effect.gen(function* () {
@@ -525,7 +667,7 @@ index c53d4ab..9fd989c 100644
 +    } catch (error) {
 +      void runPromise(logWarning("failed to refresh the tray menu for locale change", { error }));
      }
-@@ -145,14 +188,40 @@ export const make = Effect.gen(function* () {
+   });
  
 +  yield* Effect.addFinalizer(() =>
 +    Effect.gen(function* () {
@@ -577,7 +719,7 @@ index c53d4ab..9fd989c 100644
 +    ).pipe(
 +      Effect.andThen(startMachineRefresh),
        Effect.withSpan("desktop.tray.initialize"),
-@@ -160,7 +229,25 @@ export const make = Effect.gen(function* () {
+     ),
      configure: Effect.fn("desktop.tray.configure")(function* (enabled) {
 -      yield* configureMutex
 -        .withPermits(1)(enabled ? applyEnabled : applyDisabled)
@@ -607,11 +749,15 @@ index c53d4ab..9fd989c 100644
 +        ),
 +      );
      }),
+   });
+ });
 diff --git a/apps/server/src/cloud/publicConfig.ts b/apps/server/src/cloud/publicConfig.ts
-index 458453a..1205c8c 100644
+index 458453a89b..1205c8c7d0 100644
 --- a/apps/server/src/cloud/publicConfig.ts
 +++ b/apps/server/src/cloud/publicConfig.ts
-@@ -6,3 +6,6 @@ import {
+@@ -4,7 +4,10 @@ import {
+   DEFAULT_HOSTED_APP_URL,
+ } from "@t3tools/shared/connectAuth";
  import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 -import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 +import {
@@ -619,20 +765,32 @@ index 458453a..1205c8c 100644
 +  isRelayTracingEnabled,
 +} from "@t3tools/shared/otelEnvironment";
  import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
-@@ -14,2 +17,3 @@ import * as SchemaIssue from "effect/SchemaIssue";
+ import * as Config from "effect/Config";
+ import * as ConfigProvider from "effect/ConfigProvider";
+@@ -12,6 +15,7 @@ import * as Effect from "effect/Effect";
+ import * as Schema from "effect/Schema";
+ import * as SchemaIssue from "effect/SchemaIssue";
  
 +import { isRelayServerBuild } from "../config.ts";
  import {
-@@ -76,3 +80,3 @@ export function resolveRelayClientTracingConfig(
+   buildTimeClerkCliOAuthClientId,
+   buildTimeClerkPublishableKey,
+@@ -74,7 +78,7 @@ export function resolveRelayClientTracingConfig(
+   env: Readonly<Record<string, string | undefined>> = process.env,
+   fallback = buildTimeRelayClientTracing,
  ) {
 -  if (!isRelayTracingEnabled(env)) {
 +  if (isRelayServerBuild() || isRelayRuntimeEnvironment(env) || !isRelayTracingEnabled(env)) {
      return null;
+   }
+ 
 diff --git a/apps/server/src/cloud/relayTracing.ts b/apps/server/src/cloud/relayTracing.ts
-index aebdaaa..89110af 100644
+index aebdaaa993..89110af1a4 100644
 --- a/apps/server/src/cloud/relayTracing.ts
 +++ b/apps/server/src/cloud/relayTracing.ts
-@@ -7,3 +7,6 @@ import {
+@@ -5,12 +5,16 @@ import {
+   nodeProcessRuntimeAttributes,
+   processServiceInstanceId,
  } from "@t3tools/shared/observability";
 -import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 +import {
@@ -640,16 +798,26 @@ index aebdaaa..89110af 100644
 +  isRelayTracingEnabled,
 +} from "@t3tools/shared/otelEnvironment";
  import * as RelayTracing from "@t3tools/shared/relayTracing";
-@@ -13,2 +16,3 @@ import * as Stream from "effect/Stream";
+ import * as Effect from "effect/Effect";
+ import * as Layer from "effect/Layer";
+ import * as Stream from "effect/Stream";
  
 +import { isRelayServerBuild } from "../config.ts";
  import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-@@ -29,2 +33,4 @@ export const allowedFor = (
+ import * as ServerSettings from "../serverSettings.ts";
+ import { resolveRelayClientTracingConfig } from "./publicConfig.ts";
+@@ -27,6 +31,8 @@ export const allowedFor = (
+   policy: ManagedPolicySummary | undefined,
+   configuredTier?: TelemetryTier,
  ) =>
 +  !isRelayServerBuild() &&
 +  !isRelayRuntimeEnvironment(env) &&
    policy?.limits?.telemetry !== false &&
-@@ -75,3 +81,7 @@ export const relayLayer = <E, R>(
+   env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING !== "1" &&
+   isRelayTracingEnabled(env, { configuredTier });
+@@ -73,7 +79,11 @@ export const relayLayer = <E, R>(
+         consent.update();
+       });
        return RelayTracing.layer(
 -        ManagedPolicy.deniedBy(policy, "telemetry") === undefined ? tracingConfig : null,
 +        ManagedPolicy.deniedBy(policy, "telemetry") === undefined &&
@@ -658,22 +826,30 @@ index aebdaaa..89110af 100644
 +          ? tracingConfig
 +          : null,
          // Never the operator's own `service.instance.id`: it names their machine for their receiver.
+         { ...resource, serviceInstanceId: processServiceInstanceId() },
+         { consent },
 diff --git a/apps/server/src/config.ts b/apps/server/src/config.ts
-index 832de69..d42633f 100644
+index 832de692b9..d42633f0eb 100644
 --- a/apps/server/src/config.ts
 +++ b/apps/server/src/config.ts
-@@ -29,2 +29,6 @@ export const telemetryChannel: ReleaseChannel =
+@@ -27,6 +27,10 @@ declare const __T3CODE_TELEMETRY_CHANNEL__: ReleaseChannel | undefined;
+ export const telemetryChannel: ReleaseChannel =
+   typeof __T3CODE_TELEMETRY_CHANNEL__ === "undefined" ? "dev" : __T3CODE_TELEMETRY_CHANNEL__;
  
 +// Branded to Relay when a Relay build applies its product name to the server too.
 +export const serverAppName = "T3 Code";
 +export const isRelayServerBuild = () => OtelEnvironment.isRelayAppName(serverAppName);
 +
  export const DEFAULT_PORT = 3773;
+ 
+ export const RuntimeMode = Schema.Literals(["web", "desktop"]);
 diff --git a/apps/server/src/telemetry/AnalyticsService.test.ts b/apps/server/src/telemetry/AnalyticsService.test.ts
-index 0fd0a7d..c0456ca 100644
+index 0fd0a7d9d9..c0456ca5f1 100644
 --- a/apps/server/src/telemetry/AnalyticsService.test.ts
 +++ b/apps/server/src/telemetry/AnalyticsService.test.ts
-@@ -121,2 +121,24 @@ const TURN = {
+@@ -119,6 +119,28 @@ const TURN = {
+ };
+ 
  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService", (it) => {
 +  it.effect("Relay keeps saved telemetry preferences without posting usage", () =>
 +    Effect.gen(function* () {
@@ -698,11 +874,15 @@ index 0fd0a7d..c0456ca 100644
 +  );
 +
    it.effect("Minimal keeps only the listed fields and sends them in batches of one tier", () =>
+     Effect.gen(function* () {
+       const batches = yield* sentBy((analytics) =>
 diff --git a/apps/server/src/telemetry/AnalyticsService.ts b/apps/server/src/telemetry/AnalyticsService.ts
-index f3b5650..70b5263 100644
+index f3b56500ed..70b52637b5 100644
 --- a/apps/server/src/telemetry/AnalyticsService.ts
 +++ b/apps/server/src/telemetry/AnalyticsService.ts
-@@ -236,3 +236,8 @@ export const make = Effect.gen(function* () {
+@@ -234,7 +234,12 @@ export const make = Effect.gen(function* () {
+       ),
+   });
    const resolveStatus = (configuredTier: TelemetryTier | undefined): ServerTelemetryStatus => {
 -    const status = resolveTelemetryStatus({ env: hostEnvironment, configuredTier, deniedByPolicy });
 +    const status = resolveTelemetryStatus({
@@ -712,53 +892,79 @@ index f3b5650..70b5263 100644
 +      relay: ServerConfig.isRelayServerBuild(),
 +    });
      // A cached PATH does not establish consent from the current login shell.
+     return hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1" &&
+       status.effectiveTier !== "off"
 diff --git a/apps/web/src/branding.ts b/apps/web/src/branding.ts
-index 2857c74..95f8177 100644
+index 2857c743ab..95f8177689 100644
 --- a/apps/web/src/branding.ts
 +++ b/apps/web/src/branding.ts
-@@ -6,2 +6,3 @@ import {
+@@ -4,6 +4,7 @@ import {
+   resolveHostedAppChannelLabel,
+   resolveWebAppStageLabel,
  } from "./branding.logic";
 +import { RELAY_RELEASES_URL } from "./legalLinks";
  
-@@ -22,2 +23,3 @@ export const HOSTED_APP_CHANNEL_LABEL = resolveHostedAppChannelLabel(HOSTED_APP_
+ function readInjectedDesktopAppBranding(): DesktopAppBranding | null {
+   if (typeof window === "undefined") {
+@@ -20,6 +21,7 @@ export const HOSTED_APP_CHANNEL =
+   hostedAppChannel === "latest" || hostedAppChannel === "nightly" ? hostedAppChannel : null;
+ export const HOSTED_APP_CHANNEL_LABEL = resolveHostedAppChannelLabel(HOSTED_APP_CHANNEL);
  export const APP_BASE_NAME = injectedDesktopAppBranding?.baseName ?? "T3 Code";
 +export const IS_RELAY_BUILD = APP_BASE_NAME === "Relay";
  export const APP_STAGE_LABEL =
-@@ -32,4 +34,2 @@ export const APP_DISPLAY_NAME =
+   injectedDesktopAppBranding?.stageLabel ??
+   resolveWebAppStageLabel({
+@@ -30,6 +32,4 @@ export const APP_DISPLAY_NAME =
+   injectedDesktopAppBranding?.displayName ??
+   formatAppDisplayName({ baseName: APP_BASE_NAME, stageLabel: APP_STAGE_LABEL });
  export const APP_VERSION = import.meta.env.APP_VERSION || "0.0.0";
 -export const DESKTOP_DOWNLOAD_URL = "https://t3.codes/download";
 -// Redirects to the App Store or Google Play to match the phone that opens it.
 -export const MOBILE_APP_URL = "https://t3.codes/mobile";
 +export const DESKTOP_DOWNLOAD_URL = RELAY_RELEASES_URL;
 diff --git a/apps/web/src/cloud/publicConfig.ts b/apps/web/src/cloud/publicConfig.ts
-index f45e5ef..968ab80 100644
+index f45e5efd2d..968ab807ce 100644
 --- a/apps/web/src/cloud/publicConfig.ts
 +++ b/apps/web/src/cloud/publicConfig.ts
-@@ -9,2 +9,3 @@ import * as Schema from "effect/Schema";
+@@ -7,6 +7,7 @@ import { makeConsent } from "@t3tools/shared/relayTracing";
+ import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+ import * as Schema from "effect/Schema";
  
 +import { IS_RELAY_BUILD } from "../branding";
  import { isHostedStaticApp } from "../hostedPairing";
-@@ -86,2 +87,3 @@ export const relayTracingConsent = makeConsent(
+ 
+ export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
+@@ -84,22 +85,24 @@ let clientTelemetryTier: TelemetryTier | null = null;
+ /** Relay traces need this device's choice and the permission of its server or desktop shell. */
+ export const relayTracingConsent = makeConsent(
    () =>
 +    !IS_RELAY_BUILD &&
      clientTelemetryTier !== null &&
-@@ -92,3 +94,3 @@ export const relayTracingConsent = makeConsent(
+     clientTelemetryTier !== "off" &&
+     relayTelemetryEnabled() === true,
+ );
+ 
  export function setServerRelayTelemetry(allowed: boolean | null): void {
 -  serverRelayTelemetry = allowed;
 +  serverRelayTelemetry = IS_RELAY_BUILD ? false : allowed;
    relayTracingConsent.update();
-@@ -97,3 +99,3 @@ export function setServerRelayTelemetry(allowed: boolean | null): void {
+ }
+ 
  export function setClientTelemetryTier(tier: TelemetryTier | null): void {
 -  clientTelemetryTier = tier;
 +  clientTelemetryTier = IS_RELAY_BUILD ? "off" : tier;
    relayTracingConsent.update();
-@@ -101,3 +103,4 @@ export function setClientTelemetryTier(tier: TelemetryTier | null): void {
+ }
  
 -export const getClientTelemetryTier = () => clientTelemetryTier;
 +export const getClientTelemetryTier = () =>
 +  IS_RELAY_BUILD ? "off" : clientTelemetryTier;
  
-@@ -109,5 +112,7 @@ export function setClientLabsReader(read: () => ReadonlyArray<string>): void {
+ // The settings store imports the connection modules, so it registers its reader here instead.
+ let readClientLabs: () => ReadonlyArray<string> = () => [];
+@@ -107,9 +110,11 @@ export function setClientLabsReader(read: () => ReadonlyArray<string>): void {
+   readClientLabs = read;
+ }
  /** Names of the Labs toggles that are on in this browser, sent to hosts at Full only. */
 -export const getClientLabs = () => (clientTelemetryTier === "full" ? readClientLabs() : []);
 +export const getClientLabs = () =>
@@ -767,16 +973,24 @@ index f45e5ef..968ab80 100644
  export function relayTelemetryEnabled(): boolean | null {
 +  if (IS_RELAY_BUILD) return false;
    if (typeof window === "undefined") return true;
-@@ -122,3 +127,3 @@ export function resolveRelayTracingConfig() {
+   if (window.desktopBridge) {
+     desktopRelayTelemetry ??= window.desktopBridge.getRelayTelemetryEnabled();
+@@ -120,7 +125,7 @@ export function relayTelemetryEnabled(): boolean | null {
+ 
+ export function resolveRelayTracingConfig() {
    // The relay exporter is created during module initialization, so this must be synchronous.
 -  if (relayTelemetryEnabled() === false) {
 +  if (IS_RELAY_BUILD || relayTelemetryEnabled() === false) {
      return null;
+   }
+   const { relayTracing } = resolveCloudPublicConfig();
 diff --git a/apps/web/src/components/InstallT3Commands.tsx b/apps/web/src/components/InstallT3Commands.tsx
-index 0206f22..de21554 100644
+index 0206f22c3b..de215546b9 100644
 --- a/apps/web/src/components/InstallT3Commands.tsx
 +++ b/apps/web/src/components/InstallT3Commands.tsx
-@@ -18,5 +18,9 @@ export function InstallT3Commands({
+@@ -16,9 +16,13 @@ export function InstallT3Commands({
+ }) {
+   return (
      <div className={cn("space-y-2", className)}>
 -      <p className="text-xs text-muted-foreground">macOS, Linux</p>
 +      <p className="text-xs text-muted-foreground">
@@ -788,7 +1002,11 @@ index 0206f22..de21554 100644
 +        <T>Upstream CLI · Windows (PowerShell)</T>
 +      </p>
        <CommandBlock command="irm https://t3.codes/install.ps1 | iex" />
-@@ -28,5 +32,5 @@ export function InstallT3Commands({
+       <p className="text-xs text-muted-foreground">
+         <T>Then</T>
+@@ -26,9 +30,9 @@ export function InstallT3Commands({
+       <CommandBlock command={command} />
+       <p className="text-xs text-muted-foreground">
          <T>
 -          Skip the install if you already have <code className="font-mono">t3</code>. If{" "}
 -          <code className="font-mono">t3</code> is not found after installing, add the folder the
@@ -797,20 +1015,26 @@ index 0206f22..de21554 100644
 +          CLI. If <code className="font-mono">t3</code> is not found after installing, add the
 +          folder the installer names to your PATH.
          </T>
+       </p>
+     </div>
 diff --git a/apps/web/src/components/ServerUpdateAction.tsx b/apps/web/src/components/ServerUpdateAction.tsx
-index 1fa745a..73c6db0 100644
+index 1fa745a484..73c6db0b59 100644
 --- a/apps/web/src/components/ServerUpdateAction.tsx
 +++ b/apps/web/src/components/ServerUpdateAction.tsx
-@@ -91,3 +91,3 @@ function CrossTrackNote() {
+@@ -89,7 +89,7 @@ function refusedCrossing(
+ function CrossTrackNote() {
+   return (
      <span className="text-muted-foreground text-xs">
 -      <T>Switch tracks in About → Update track</T>
 +      <T>This server is on a different release track.</T>
      </span>
+   );
+ }
 diff --git a/apps/web/src/components/chat/FeedbackRequestCard.tsx b/apps/web/src/components/chat/FeedbackRequestCard.tsx
-index 09d5f10..2055867 100644
+index 09d5f10aef..2055867cee 100644
 --- a/apps/web/src/components/chat/FeedbackRequestCard.tsx
 +++ b/apps/web/src/components/chat/FeedbackRequestCard.tsx
-@@ -1,9 +1,5 @@
+@@ -1,31 +1,17 @@
  import { T, msg, useMessages } from "gt-react";
 -import * as Function from "effect/Function";
  import {
@@ -820,14 +1044,16 @@ index 09d5f10..2055867 100644
    feedbackRequestDisplay,
 -  feedbackRequestFailureMessage,
    type FeedbackRequestItem,
-@@ -12,6 +8,2 @@ import {
+   feedbackTraceLines,
+   feedbackTraceSummary,
  } from "@t3tools/client-runtime/feedback-request";
 -import {
 -  isAtomCommandInterrupted,
 -  squashAtomCommandFailure,
 -} from "@t3tools/client-runtime/state/runtime";
  import type { AgentFeedbackPreview } from "@t3tools/contracts/agentFeedback";
-@@ -20,10 +12,4 @@ import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orches
+ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+ import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
  import { CheckIcon, ChevronDownIcon, LockIcon, MessageSquareIcon, MinusIcon } from "lucide-react";
 -import { useAtomValue } from "@effect/atom-react";
 -import { useRef, useState } from "react";
@@ -838,7 +1064,11 @@ index 09d5f10..2055867 100644
  import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 -import { Switch } from "../ui/switch";
  import { WorkLogButton } from "./WorkLog";
-@@ -78,41 +64,2 @@ function PendingFeedbackRequest(props: {
+ 
+ const TITLE = msg("Feedback for the T3 team");
+@@ -76,45 +62,6 @@ function PendingFeedbackRequest(props: {
+   readonly item: FeedbackRequestItem;
+ }) {
    const m = useMessages();
 -  const answer = useAtomCommand(serverEnvironment.answerFeedbackRequest, {
 -    label: "answer feedback request",
@@ -880,7 +1110,11 @@ index 09d5f10..2055867 100644
 -  const disabled = submitting || !canAnswer;
 -
    return (
-@@ -126,52 +73,13 @@ function PendingFeedbackRequest(props: {
+     <section
+       data-v2-item-type={props.item.type}
+@@ -124,56 +71,17 @@ function PendingFeedbackRequest(props: {
+       <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 pb-1">
+         <MessageSquareIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
          <h3 className="min-w-0 flex-1 text-sm font-medium text-foreground">
 -          <T>Send this report to the T3 team?</T>
 +          <T>Agent feedback is off</T>
@@ -940,54 +1174,80 @@ index 09d5f10..2055867 100644
 -          </Button>
 -        </div>
        </div>
+     </section>
+   );
 diff --git a/apps/web/src/components/desktopUpdate.logic.ts b/apps/web/src/components/desktopUpdate.logic.ts
-index b299f23..8eeec79 100644
+index b299f238b2..8eeec798de 100644
 --- a/apps/web/src/components/desktopUpdate.logic.ts
 +++ b/apps/web/src/components/desktopUpdate.logic.ts
-@@ -14,3 +14,3 @@ export type DesktopUpdateButtonAction = "download" | "install" | "none";
+@@ -12,7 +12,7 @@ import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
+ 
+ export type DesktopUpdateButtonAction = "download" | "install" | "none";
  
 -const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "pingdotgg/t3code";
 +const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "oeirughrepuiohg/relay";
  const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
-@@ -190,3 +190,3 @@ export function getDesktopUpdateButtonTooltip(
+ 
+ function isValidRepositorySegment(value: string | undefined): value is string {
+@@ -188,7 +188,7 @@ export function getDesktopUpdateButtonTooltip(
+   const buildChannel = desktopUpdateChannelOf(state.currentVersion);
+   if (state.enabled && state.status === "up-to-date" && buildChannel !== state.channel) {
      return resolve(
 -      msg`This ${{ build: channelSwitchLabel(buildChannel, resolve) }} build ignores ${{ track: channelSwitchLabel(state.channel, resolve) }} releases. Review the update track in Settings to finish the switch.`,
 +      msg`This ${{ build: channelSwitchLabel(buildChannel, resolve) }} build ignores ${{ track: channelSwitchLabel(state.channel, resolve) }} releases.`,
      );
+   }
+   return resolve(msg("Up to date"));
 diff --git a/apps/web/src/components/device/DevicePanel.tsx b/apps/web/src/components/device/DevicePanel.tsx
-index 7969ecc..7bb8d8a 100644
+index 7969ecc2eb..7bb8d8a75b 100644
 --- a/apps/web/src/components/device/DevicePanel.tsx
 +++ b/apps/web/src/components/device/DevicePanel.tsx
-@@ -334,3 +334,3 @@ export function DevicePanel(props: {
+@@ -332,7 +332,7 @@ export function DevicePanel(props: {
+             />
+           ) : loading ? (
              <DeviceLoadingView
 -              name={pendingDevice?.name ?? gt`Devices`}
 +              name={pendingDevice?.name ?? gt`Mobile devices`}
                description={
+                 pendingDevice
+                   ? `${state.hosts.find((host) => host.id === pendingDevice.hostId)?.label ?? gt`Device host`} · ${pendingDevice.version}`
 diff --git a/apps/web/src/components/onboarding/WelcomePage.tsx b/apps/web/src/components/onboarding/WelcomePage.tsx
-index 3fe9cc9..bd1fa18 100644
+index 7b1dead0c0..af5e6ac636 100644
 --- a/apps/web/src/components/onboarding/WelcomePage.tsx
 +++ b/apps/web/src/components/onboarding/WelcomePage.tsx
-@@ -1,2 +1 @@
+@@ -1,4 +1,3 @@
 -import { useAuth } from "@clerk/react";
  import { useAtomValue } from "@effect/atom-react";
-@@ -8,4 +7,2 @@ import {
+ import {
+   type AgentSessionProjectCandidate,
+@@ -6,8 +5,6 @@ import {
+ } from "@t3tools/contracts/agentSessions";
+ import {
    AuthProvidersManageScope,
 -  AuthRelayReadScope,
 -  AuthRelayWriteScope,
    AuthTerminalOperateScope,
-@@ -39,3 +36,2 @@ import * as Atom from "effect/reactivity/Atom";
+   AuthOrchestrationOperateScope,
+ } from "@t3tools/contracts/auth";
+@@ -39,28 +36,21 @@ import * as Option from "effect/Option";
+ import * as Schema from "effect/Schema";
+ import * as Atom from "effect/reactivity/Atom";
  import {
 -  CheckIcon,
    ChevronDownIcon,
-@@ -44,3 +40,2 @@ import {
+   ChevronRightIcon,
+   FolderSearchIcon,
    PlusIcon,
 -  SmartphoneIcon,
    TerminalIcon,
-@@ -51,3 +46,2 @@ import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } fr
+ } from "lucide-react";
+ import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
+ import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
+ 
  import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 -import { MOBILE_APP_URL } from "../../branding";
  import { isElectron } from "../../env";
-@@ -55,8 +49,4 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
+ import { useLocalStorage } from "../../hooks/useLocalStorage";
  import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 -import { useCloudLinkState } from "../../cloud/cloudLinkState";
 -import { hasCloudPublicConfig } from "../../cloud/publicConfig";
@@ -996,31 +1256,55 @@ index 3fe9cc9..bd1fa18 100644
 -import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 -import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
  import { completeOnboarding } from "../../onboarding/firstRun";
-@@ -79,3 +69,2 @@ import {
+ import {
+   groupOnboardingProjects,
+@@ -79,7 +69,6 @@ import {
+   isFirstClassAgentDriver,
+   welcomeGuidesSignIn,
    welcomeAgentState,
 -  welcomeOffersPhone,
  } from "../../onboarding/welcomePage.logic";
-@@ -95,3 +84,3 @@ import { readProjects, useProjects, waitForProject } from "../../state/entities"
+ import { openSetupAgent, welcomeSetupStep } from "../../onboarding/welcomeSetup.logic";
+ import {
+@@ -91,7 +80,7 @@ import { newProjectId, randomUUID } from "../../lib/utils";
+ import { agentSessionImport } from "../../state/agentSessions";
+ import { readProjects, useProjects, waitForProject } from "../../state/entities";
  import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
 -import { managedTelemetryOffMessage, useManagedPolicy } from "../../state/managedPolicy";
 +import { useManagedPolicy } from "../../state/managedPolicy";
  import { appAtomRegistry } from "../../rpc/atomRegistry";
-@@ -115,3 +104,2 @@ import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog
+ import { useProjectScans } from "../../onboarding/useProjectScans";
+ import { projectEnvironment } from "../../state/projects";
+@@ -108,7 +97,6 @@ import { withProviderEnabled } from "@t3tools/client-runtime/provider-instance-s
+ import { getProviderSummary } from "@t3tools/client-runtime/provider-status";
+ import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
  import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 -import { useTelemetryLockedOffMessage } from "../settings/TelemetrySettings";
  import { TerminalViewport } from "../ThreadTerminalDrawer";
-@@ -129,3 +117,2 @@ import { Checkbox } from "../ui/checkbox";
+ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+ import {
+@@ -122,7 +110,6 @@ import { ACPRegistryIcon } from "../Icons";
+ import { Button, InlineButton } from "../ui/button";
+ import { Checkbox } from "../ui/checkbox";
  import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 -import { QRCodeSvg } from "../ui/qr-code";
  import { ScrollArea } from "../ui/scroll-area";
-@@ -144,4 +131,4 @@ const SCAN_LIMIT_MESSAGE = msg(
+ import { SidebarInset } from "../ui/sidebar";
+ import { toastManager } from "../ui/toast";
+@@ -137,8 +124,8 @@ const SCAN_LIMIT_MESSAGE = msg(
+ );
+ 
  /**
 - * First-run page for one computer: its agents, the projects found in agent history, and the
 - * phone app. Every part is optional except one ready agent to start chatting.
 + * First-run page for one computer: its agents and the projects found in agent history.
 + * Every part is optional except one ready agent to start chatting.
   */
-@@ -169,15 +156,6 @@ export function WelcomePage({
+ export function WelcomePage({
+   environmentId,
+@@ -162,19 +149,10 @@ export function WelcomePage({
+     gt`this computer`;
+   const { readyCount } = useWelcomeAgents(environmentId);
    const agentReady = readyCount > 0;
 -  // Projects and the phone wait for an agent, unless Settings opened the page to import projects.
 +  // Projects wait for an agent, unless Settings opened the page to import projects.
@@ -1038,21 +1322,37 @@ index 3fe9cc9..bd1fa18 100644
 -    policy: useManagedPolicy(environmentId),
 -  });
    const [storedSelection, storeSelection] = useLocalStorage(
-@@ -360,3 +338,2 @@ export function WelcomePage({
+     welcomeImportSelectionKey(environmentId),
+     null,
+@@ -353,7 +331,6 @@ export function WelcomePage({
+                 )}
+               </div>
              ) : null}
 -            {projectsOpen && showPhone ? <PhoneSection environmentId={environmentId} /> : null}
              <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-@@ -399,3 +376,3 @@ export function WelcomePage({
+               {projectsOpen ? (
+                 <span />
+@@ -392,7 +369,7 @@ export function WelcomePage({
+                 </Button>
+               </div>
              </div>
 -            <TelemetryNotice environmentId={environmentId} />
 +            <TelemetryNotice />
            </div>
-@@ -407,3 +384,3 @@ export function WelcomePage({
+         </div>
+       </div>
+@@ -400,7 +377,7 @@ export function WelcomePage({
+   );
+ }
  
 -/** A bright first sentence and a muted second one, as on the phone's Welcome. */
 +/** A bright first sentence and a muted second one. */
  function WelcomeHeadline({
-@@ -448,40 +425,19 @@ function WelcomeHeadline({
+   readyCount,
+   label,
+@@ -441,44 +418,23 @@ function WelcomeHeadline({
+   );
+ }
  
 -function TelemetryNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
 -  const messages = useMessages();
@@ -1108,7 +1408,11 @@ index 3fe9cc9..bd1fa18 100644
 +        .
 +      </T>
      </p>
-@@ -1245,149 +1201,2 @@ function ProjectsSection({
+   );
+ }
+@@ -1250,153 +1206,6 @@ function ProjectsSection({
+   );
+ }
  
 -function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
 -  const gt = useGT();
@@ -1258,11 +1562,15 @@ index 3fe9cc9..bd1fa18 100644
 -}
 -
  function TerminalAction({
+   name,
+   signIn,
 diff --git a/apps/web/src/components/settings/AboutSettingsPanel.browser.test.tsx b/apps/web/src/components/settings/AboutSettingsPanel.browser.test.tsx
-index 6aa1af8..4845d4e 100644
+index 6aa1af8e77..4845d4e6be 100644
 --- a/apps/web/src/components/settings/AboutSettingsPanel.browser.test.tsx
 +++ b/apps/web/src/components/settings/AboutSettingsPanel.browser.test.tsx
-@@ -39,6 +39,4 @@ it("reports the running Nightly app, not the custom frontend's Stable build vers
+@@ -37,9 +37,7 @@ it("reports the running Nightly app, not the custom frontend's Stable build vers
+   const { AboutSettingsPanel } = await import("./SettingsPanels");
+   await using screen = await render(<AboutSettingsPanel />);
  
 -  await expect
 -    .element(screen.getByRole("combobox", { name: "Update track" }))
@@ -1270,17 +1578,20 @@ index 6aa1af8..4845d4e 100644
    expect.soft(screen.container.textContent).toContain(upToDateNightly.currentVersion);
 +  expect.soft(screen.container.textContent).not.toContain("Update track");
    expect.soft(screen.container.textContent).not.toContain("still runs Stable");
+ });
 diff --git a/apps/web/src/components/settings/AccessClientsSettings.tsx b/apps/web/src/components/settings/AccessClientsSettings.tsx
-index a924fd5..e53f309 100644
+index 53781e8e2e..e53f309859 100644
 --- a/apps/web/src/components/settings/AccessClientsSettings.tsx
 +++ b/apps/web/src/components/settings/AccessClientsSettings.tsx
-@@ -1,5 +1,4 @@
+@@ -1,6 +1,5 @@
  import { useAtomValue } from "@effect/atom-react";
  import {
 -  accessColumns,
    type AccessClientRow,
    type AccessEnvironment,
-@@ -46,15 +45,12 @@ import {
+   type AccessPlace,
+@@ -45,17 +44,14 @@ import {
+   LinkIcon,
    type LucideIcon,
    MonitorIcon,
 -  PlugIcon,
@@ -1297,7 +1608,9 @@ index a924fd5..e53f309 100644
 -import { cn } from "../../lib/utils";
  import { appAtomRegistry } from "../../rpc/atomRegistry";
  import { authEnvironment } from "../../state/auth";
-@@ -73,7 +69,4 @@ import {
+ import { useEnvironments } from "../../state/environments";
+@@ -72,9 +68,6 @@ import {
+   DialogPopup,
    DialogTitle,
  } from "../ui/dialog";
 -import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -1305,27 +1618,32 @@ index a924fd5..e53f309 100644
 -import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
  import {
    AccessRevokeDialog,
-@@ -85,5 +78,4 @@ import {
+   deviceRevokeRun,
+@@ -84,13 +77,12 @@ import {
+   sessionRevokeRun,
  } from "./AccessRevokeDialog";
  import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
 -import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
  import { stackedThreadToast, toastManager } from "../ui/toast";
  import { AccessScopeSummary, PairingLinkListRow } from "./AuthorizedClientsSettings";
-@@ -91,5 +83,5 @@ import { useBroadcastModeEnabled } from "../../hooks/useBroadcastMode";
+ import { useBroadcastModeEnabled } from "../../hooks/useBroadcastMode";
  import { accessEnvironmentsAtom, refreshAccess } from "./accessEnvironments";
  import { SettingsGroup } from "./SettingsGroup";
 -import { SettingsRow, SettingsSection } from "./settingsLayout";
 +import { SettingsRow, SettingsSearchTarget } from "./settingsLayout";
  import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
  
-@@ -104,5 +96,5 @@ const CLIENT_ICONS: Record<AccessClientRow["deviceType"], LucideIcon> = {
+ export const ALL_CLIENTS_SECTION_ID = "all-clients";
+@@ -103,18 +95,14 @@ const CLIENT_ICONS: Record<AccessClientRow["deviceType"], LucideIcon> = {
+   unknown: GlobeIcon,
  };
  
 -function useAccessClients(environmentId: EnvironmentId | null) {
 +function useAccessClients() {
    const m = useMessages();
    const { environments: known } = useEnvironments();
-@@ -111,9 +103,5 @@ function useAccessClients(environmentId: EnvironmentId | null) {
+   const reported = useAtomValue(accessEnvironmentsAtom);
+   const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
    const nowMs = Date.parse(`${useNowMinute()}:00Z`);
    // Two machines can share a name; the picker tells them apart the same way.
 -  const inScope =
@@ -1336,7 +1654,9 @@ index a924fd5..e53f309 100644
 +  const environments = reported.map((environment) => {
      const presentation = known.find(
        ({ environmentId }) => environmentId === environment.environmentId,
-@@ -131,33 +119,33 @@ function useAccessClients(environmentId: EnvironmentId | null) {
+     );
+@@ -130,35 +118,35 @@ function useAccessClients(environmentId: EnvironmentId | null) {
+   };
  }
  
 -/** Every client once, with where it can connect, for one environment or for all of them. */
@@ -1387,7 +1707,9 @@ index a924fd5..e53f309 100644
 -  const single = props.environmentId;
    const unread = environments.filter(({ failure }) => failure !== null);
    const emptyNote = rows.length > 0 ? null : emptyAccessNote(environments);
-@@ -175,92 +163,91 @@ export function AccessClientsSettings(props: {
+   const empty = emptyNote === null ? null : m(emptyNote);
+@@ -174,94 +162,93 @@ export function AccessClientsSettings(props: {
+     if (waiting === undefined) setOpenKey(row.key);
      else props.onOpenRequest(waiting.environment.environmentId);
    };
 -  return (
@@ -1564,14 +1886,18 @@ index a924fd5..e53f309 100644
 +        <div className="space-y-1 px-3 py-2 text-xs text-muted-foreground sm:px-4">
            {notes.map((note) => (
              <p key={note} dir={textDirection(note)}>
-@@ -278,5 +265,5 @@ export function AccessClientsSettings(props: {
+               {note}
+@@ -277,7 +264,7 @@ export function AccessClientsSettings(props: {
+               key={openKey}
                clientKey={openKey}
                access={access}
 -              sharing={props.sharing}
 +              sharing={currentId ? props.machineSharing(currentId) : undefined}
                onClose={() => setOpenKey(null)}
              />
-@@ -288,115 +275,8 @@ export function AccessClientsSettings(props: {
+           )}
+@@ -287,117 +274,10 @@ export function AccessClientsSettings(props: {
+   );
  }
  
 -function ClientsTable(props: {
@@ -1674,7 +2000,7 @@ index a924fd5..e53f309 100644
 -  return (
 -    <Cell
 -      {...(props.header ? { scope: "col" } : {})}
--      className="sticky left-0 z-10 h-10 bg-background p-0 text-left align-middle font-medium text-foreground before:absolute before:inset-0 before:bg-card/40 after:absolute after:inset-0 group-hover/row:after:bg-muted/50"
+-      className="sticky left-0 z-10 h-10 bg-background p-0 text-left align-middle font-medium text-foreground before:absolute before:inset-0 before:bg-card/40 after:absolute after:inset-0 after:transition-colors group-hover/row:after:bg-muted/50"
 -    >
 -      <div className="relative z-10 px-3 py-2 sm:px-4">{props.children}</div>
 -    </Cell>
@@ -1688,7 +2014,9 @@ index a924fd5..e53f309 100644
 +    <span className="flex min-w-0 grow items-center gap-2.5">
        {row.machine === null ? (
          <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-@@ -421,6 +301,6 @@ function ClientName({ row }: { readonly row: AccessClientRow }) {
+       ) : (
+@@ -420,8 +300,8 @@ function ClientName({ row }: { readonly row: AccessClientRow }) {
+           <span
              className={
                row.detailTone === "warning"
 -                ? "block truncate font-normal text-warning-foreground"
@@ -1697,22 +2025,27 @@ index a924fd5..e53f309 100644
 +                : "block truncate text-xs font-normal text-muted-foreground"
              }
            >
+             {row.detail}
 diff --git a/apps/web/src/components/settings/AccessSettingsSection.tsx b/apps/web/src/components/settings/AccessSettingsSection.tsx
-index 4da8c5a..f10abf0 100644
+index 4da8c5a0ba..f10abf051b 100644
 --- a/apps/web/src/components/settings/AccessSettingsSection.tsx
 +++ b/apps/web/src/components/settings/AccessSettingsSection.tsx
-@@ -1,2 +1,3 @@
+@@ -1,3 +1,4 @@
 +import { FoldedSettingsSection } from "./FoldedSettingsSection";
  import { useAtomValue } from "@effect/atom-react";
  import {
-@@ -27,5 +28,5 @@ import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
+   type AccessEnvironment,
+@@ -26,7 +27,7 @@ import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+ import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
  import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
  import { T, useGT, useMessages } from "gt-react";
 -import { useState } from "react";
 +import { type ReactNode, useState } from "react";
  
  import { cloudLinkCommands } from "../../cloud/linkEnvironmentAtoms";
-@@ -107,8 +108,10 @@ export function AccessSettingsSection() {
+ import { cloudLinkStateAtom } from "../../cloud/cloudLinkState";
+@@ -106,10 +107,12 @@ export function AccessSettingsSection() {
+   const setting = useSearchableSetting();
    const settings = useAtomValue(settingsAtom);
    const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
 +  const cloudConfigured = hasCloudPublicConfig();
@@ -1723,7 +2056,9 @@ index 4da8c5a..f10abf0 100644
 +  const previewPresence = accessSettingPresence("preview", settings);
    const descriptions: Record<AccessSettingId, string> = {
      approval: gt`Devices that sign in to your T3 Connect account wait until someone already connected approves them.`,
-@@ -120,8 +123,43 @@ export function AccessSettingsSection() {
+     tunnel: gt`Makes environments available to your other devices through T3 Connect.`,
+@@ -119,10 +122,45 @@ export function AccessSettingsSection() {
+   };
    return (
      <>
 -      {environments.length === 0 ? null : (
@@ -1769,23 +2104,29 @@ index 4da8c5a..f10abf0 100644
 +          title={gt`Access`}
            description={gt`A change applies to every environment that is connected and allows it.`}
          >
-@@ -271,4 +309,5 @@ function AccessSwitch(props: {
+           {ACCESS_SETTINGS.map(({ id }) => {
+@@ -270,6 +308,7 @@ function AccessSwitch(props: {
+   readonly title: string;
    readonly description: string;
    readonly settings: ReadonlyArray<AccessSettingsEnvironment>;
 +  readonly extraControl?: ReactNode;
  }) {
    const gt = useGT();
-@@ -334,4 +373,5 @@ function AccessSwitch(props: {
+   const m = useMessages();
+@@ -333,6 +372,7 @@ function AccessSwitch(props: {
+       }
        control={
          <div className="flex items-center gap-2">
 +          {props.extraControl}
            <span className="flex size-4 items-center justify-center">
              {slow ? <Spinner /> : null}
+           </span>
 diff --git a/apps/web/src/components/settings/AddEnvironmentDialog.tsx b/apps/web/src/components/settings/AddEnvironmentDialog.tsx
-index 713f515..fae240c 100644
+index 713f515e6d..fae240c7ea 100644
 --- a/apps/web/src/components/settings/AddEnvironmentDialog.tsx
 +++ b/apps/web/src/components/settings/AddEnvironmentDialog.tsx
-@@ -3,5 +3,12 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+@@ -2,7 +2,14 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ 
  import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
  import { useAtomValue } from "@effect/atom-react";
 -import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
@@ -1799,21 +2140,27 @@ index 713f515..fae240c 100644
 +} from "react";
  import { T, useGT, useMessages, Var } from "gt-react";
  import type { DesktopDiscoveredSshHost, DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
-@@ -81,4 +88,6 @@ export function AddEnvironmentDialog({
+ import {
+@@ -80,6 +87,8 @@ export function AddEnvironmentDialog({
+   savedEnvironments,
    onOpenChange,
    onErrorChange,
 +  trigger,
 +  discoveredSection,
  }: {
    readonly open: boolean;
-@@ -90,4 +99,6 @@ export function AddEnvironmentDialog({
+   /** A machine the user chose elsewhere to pair with; they supply only the pairing code. */
+@@ -89,6 +98,8 @@ export function AddEnvironmentDialog({
+   readonly savedEnvironments: ReadonlyArray<EnvironmentPresentation>;
    readonly onOpenChange: (open: boolean) => void;
    readonly onErrorChange: (error: string | null) => void;
 +  readonly trigger?: ReactElement;
 +  readonly discoveredSection?: ReactNode;
  }) {
    const m = useMessages();
-@@ -527,5 +538,11 @@ export function AddEnvironmentDialog({
+   const gt = useGT();
+@@ -526,7 +537,13 @@ export function AddEnvironmentDialog({
+         onClick={() => void handleAddSavedBackend()}
        >
          <PlusIcon className="size-3.5" />
 -        {isAddingSavedBackend ? gt`Adding…` : routeTarget ? gt`Add route` : gt`Add environment`}
@@ -1826,7 +2173,9 @@ index 713f515..fae240c 100644
 +              : gt`Add environment`}
        </Button>
      </div>
-@@ -658,5 +675,11 @@ export function AddEnvironmentDialog({
+   );
+@@ -657,7 +674,13 @@ export function AddEnvironmentDialog({
+           onClick={() => void handleAddSavedBackend()}
          >
            <PlusIcon className="size-3.5" />
 -          {isAddingSavedBackend ? gt`Adding…` : routeTarget ? gt`Add route` : gt`Add environment`}
@@ -1839,7 +2188,9 @@ index 713f515..fae240c 100644
 +                : gt`Add environment`}
          </Button>
        </div>
-@@ -666,23 +689,27 @@ export function AddEnvironmentDialog({
+     </div>
+@@ -665,25 +688,29 @@ export function AddEnvironmentDialog({
+ 
    return (
      <Dialog open={open} onOpenChange={handleOpenChange}>
 -      <SharedTooltipTrigger
@@ -1886,7 +2237,9 @@ index 713f515..fae240c 100644
 +      )}
        <DialogPopup className="max-h-[80dvh] sm:max-w-3xl">
          <DialogHeader>
-@@ -692,5 +719,7 @@ export function AddEnvironmentDialog({
+           <DialogTitle>
+@@ -691,18 +718,23 @@ export function AddEnvironmentDialog({
+               ? gt`Add a route to ${{ environment: routeTarget.label }}`
                : prefill
                  ? gt`Connect to ${{ environment: prefill.label }}`
 -                : gt`Add Environment`}
@@ -1895,7 +2248,7 @@ index 713f515..fae240c 100644
 +                  : gt`Add Environment`}
            </DialogTitle>
            <DialogDescription>
-@@ -698,10 +727,13 @@ export function AddEnvironmentDialog({
+             {routeTarget
                ? gt`Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.`
                : prefill
 -                ? gt`Create a pairing code on ${{ environment: prefill.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
@@ -1911,16 +2264,21 @@ index 713f515..fae240c 100644
 +            {!routeTarget && !prefill ? discoveredSection : null}
              <div className="grid gap-3 sm:grid-cols-2">
                {renderConnectionModeCard({
+                 mode: "remote",
 diff --git a/apps/web/src/components/settings/CliCommandSettingsRow.tsx b/apps/web/src/components/settings/CliCommandSettingsRow.tsx
-index c020c18..cd6f048 100644
+index c020c18f9a..cd6f048e16 100644
 --- a/apps/web/src/components/settings/CliCommandSettingsRow.tsx
 +++ b/apps/web/src/components/settings/CliCommandSettingsRow.tsx
-@@ -1,3 +1,3 @@
+@@ -1,5 +1,5 @@
  import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 -import { msg, T, useMessages } from "gt-react";
 +import { msg, T, useGT, useMessages } from "gt-react";
  import { useState } from "react";
-@@ -17,5 +17,5 @@ import { useSearchableSetting } from "./settingsSearch";
+ 
+ import {
+@@ -15,9 +15,9 @@ import { SettingsRow } from "./settingsLayout";
+ import { useSearchableSetting } from "./settingsSearch";
+ 
  const FAILURE_TITLES = {
 -  install: msg("Could not install t3"),
 -  uninstall: msg("Could not remove t3"),
@@ -1929,42 +2287,62 @@ index c020c18..cd6f048 100644
 +  uninstall: msg("Could not remove the upstream CLI"),
 +  addToPath: msg("Could not add the upstream CLI to PATH"),
  } as const;
-@@ -60,2 +60,3 @@ export function CliCommandSettingsRow() {
+ 
+ /** The desktop `t3` command's state, and its actions with a toast on failure. */
+@@ -58,17 +58,18 @@ export function CliCommandSettingsRow() {
+   const searchableSetting = useSearchableSetting();
+   const { state, busy, run } = useDesktopCliCommand();
    const resolve = useMessages();
 +  const gt = useGT();
  
-@@ -65,3 +66,3 @@ export function CliCommandSettingsRow() {
+   if (!state?.supported) return null;
+   const installed = state.installedPath !== null;
+   const description = state.shadowedBy
      ? resolve(
 -        msg`Another t3 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use T3 Code's.`,
 +        msg`Another t3 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use the upstream CLI.`,
        )
-@@ -70,3 +71,3 @@ export function CliCommandSettingsRow() {
+     : state.wslDistro !== undefined
+       ? !installed
          ? resolve(
 -            msg`Run T3 Code's CLI as \`t3\` from any terminal in WSL (${{ distro: state.wslDistro }}).`,
 +            msg`Install the upstream CLI as \`t3\` to run it from any terminal in WSL (${{ distro: state.wslDistro }}).`,
            )
-@@ -80,3 +81,3 @@ export function CliCommandSettingsRow() {
+         : state.onPath
+           ? resolve(
+@@ -78,7 +79,7 @@ export function CliCommandSettingsRow() {
+               msg`Installed in WSL (${{ distro: state.wslDistro }}) at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`t3\`.`,
+             )
        : !installed
 -        ? resolve(msg("Run T3 Code's CLI as `t3` from any terminal."))
 +        ? resolve(msg("The upstream `t3` CLI, available from any terminal."))
          : state.onPath
-@@ -100,2 +101,3 @@ export function CliCommandSettingsRow() {
+           ? resolve(
+               msg`Installed at ${{ path: state.installedPath }}. Open a new terminal to use it.`,
+@@ -98,6 +99,7 @@ export function CliCommandSettingsRow() {
+   return (
+     <SettingsRow
        {...searchableSetting("cli-command")}
 +      title={gt`Upstream CLI`}
        description={description}
+       control={
+         <div className="flex gap-2">
 diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
-index 893db32..b1f7e91 100644
+index 83476815f3..42b5a1b9dc 100644
 --- a/apps/web/src/components/settings/ConnectionsSettings.tsx
 +++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
-@@ -1,6 +1,5 @@
+@@ -1,8 +1,7 @@
 +import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
  import {
+   connectedPairingEndpoints,
 -  delegatableScopes,
    endpointDefaultPreferenceKey,
 -  environmentAccessLists,
    isTailscaleHttpsEndpoint,
+   resolveCurrentOriginPairingUrl,
    selectPairingEndpoint,
-@@ -10,22 +9,13 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
+@@ -11,24 +10,15 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
+ 
  import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
  import { SessionPermissions } from "./SessionPermissions";
 -import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
@@ -1991,13 +2369,17 @@ index 893db32..b1f7e91 100644
 -import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
  import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
  import {
-@@ -36,5 +26,4 @@ import {
+   isAtomCommandInterrupted,
+@@ -37,7 +27,6 @@ import {
+ } from "@t3tools/client-runtime/state/runtime";
  import * as Cause from "effect/Cause";
  
 -import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
  import { isLocalEnvironmentDisabled } from "../../localEnvironment";
  import {
-@@ -46,18 +35,13 @@ import {
+   applyWslEnableSelection,
+@@ -47,20 +36,15 @@ import {
+   resolveLocalVersionStatusLabel,
    resolveTailscaleServeBaseUrl,
  } from "./ConnectionsSettings.logic";
 -import { useAccessEnvironment } from "./useAccessEnvironment";
@@ -2005,8 +2387,9 @@ index 893db32..b1f7e91 100644
 +import { SettingsPageContainer, SettingsRow } from "./settingsLayout";
  import { ManagedByOrganization } from "../ManagedPolicy";
  import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
- import { useSearchableSetting } from "./settingsSearch";
+-import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 -import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
++import { useSearchableSetting } from "./settingsSearch";
  import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
  import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
  import { EnvironmentsMap } from "./EnvironmentsMap";
@@ -2017,13 +2400,17 @@ index 893db32..b1f7e91 100644
 -import { usePeerLinkHosts } from "~/state/peerLinks";
  import { LoadBalancingSettings } from "./LoadBalancingSettings";
  import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
-@@ -90,5 +74,4 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+ import { Input } from "../ui/input";
+@@ -91,7 +75,6 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
+ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
  import { SharedTooltipTrigger } from "../ui/shared-tooltip";
  import { Button } from "../ui/button";
 -import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
  import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
  import { useUiStateStore } from "~/uiStateStore";
-@@ -99,6 +82,8 @@ import {
+ import {
+@@ -100,8 +83,10 @@ import {
+   supportsDesktopAppUpdate,
  } from "~/versionSkew";
  import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 +import { isElectron } from "../../env";
@@ -2033,31 +2420,36 @@ index 893db32..b1f7e91 100644
 -import { authEnvironment } from "~/state/auth";
  import { environmentCatalog } from "~/connection/catalog";
  import {
-@@ -126,5 +111,4 @@ import {
+   readEnvironmentScope,
+@@ -127,7 +112,6 @@ import {
+ } from "~/state/environments";
  import { requestConfirmDialog } from "~/confirmDialog";
  import { useSetEnvironmentPinned } from "~/hooks/useEnvironmentPin";
 -import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
  import { useAtomCommand } from "../../state/use-atom-command";
  import { environmentIdsKey } from "~/state/environmentAtomList";
-@@ -136,24 +120,16 @@ import {
+ import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
+@@ -137,27 +121,19 @@ import {
+   ServerUpdatesAction,
    type ServerUpdateTarget,
  } from "../ServerUpdateAction";
-+import { AdvertisedEndpointListRow, NetworkAccessDescription } from "./AuthorizedClientsSettings";
-+import { AccessSettingsSection } from "./AccessSettingsSection";
-+import { ALL_CLIENTS_SECTION_ID } from "./AccessClientsSettings";
- import {
+-import {
 -  AdvertisedEndpointListRow,
 -  CreatePairingLink,
 -  NetworkAccessDescription,
 -} from "./AuthorizedClientsSettings";
 -import { useSettingsScope } from "./SettingsScopeContext";
++import { AdvertisedEndpointListRow, NetworkAccessDescription } from "./AuthorizedClientsSettings";
+ import { SharedThreadsSettings } from "./SharedThreadsSettings";
 -import { ACCESS_SETTINGS_SECTION_ID, AccessSettingsSection } from "./AccessSettingsSection";
 -import {
 -  AccessClientsSettings,
 -  ALL_CLIENTS_SECTION_ID,
 -  type PairingLinkSharing,
 -} from "./AccessClientsSettings";
--import {
++import { AccessSettingsSection } from "./AccessSettingsSection";
++import { ALL_CLIENTS_SECTION_ID } from "./AccessClientsSettings";
+ import {
 -  CloudLinkRow,
    CloudRemoteEnvironmentRows,
    LocalEnvironmentMcpUrlRow,
@@ -2070,7 +2462,9 @@ index 893db32..b1f7e91 100644
 +import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
  
  const DEFAULT_TAILSCALE_SERVE_PORT = 443;
-@@ -175,138 +151,49 @@ function LocalVersionStatusLabel() {
+ const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
+@@ -177,162 +153,69 @@ function LocalVersionStatusLabel() {
+   );
  }
  
 -/** Environments lists the machines this app connects to; access covers who may reach one of them. */
@@ -2242,17 +2636,20 @@ index 893db32..b1f7e91 100644
 -    readonly sharing: PairingLinkSharing;
 -  }) => ReactNode;
 -}) {
+-  const subsection = useSettingsSubsection();
 +/** One unified Machines page holds this device, connected machines, agent links, and paired clients. */
 +export function ConnectionsSettings(_props: { readonly view: "environments" | "access" }) {
    const searchableSetting = useSearchableSetting();
    const gt = useGT();
-@@ -315,5 +202,4 @@ function ConnectionsSettingsContent({
+   const m = useMessages();
+   const desktopBridge = window.desktopBridge;
    const { environments } = useEnvironments();
    const primaryEnvironment = usePrimaryEnvironment();
 -  const peerLinkHosts = usePeerLinkHosts();
    const removeEnvironment = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
    const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
-@@ -322,12 +208,10 @@ function ConnectionsSettingsContent({
+     reportFailure: false,
+   });
    const handleSetEnvironmentPinned = useSetEnvironmentPinned();
    const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
 -  const accessEnvironment = useEnvironment(accessEnvironmentId);
@@ -2267,13 +2664,17 @@ index 893db32..b1f7e91 100644
 +  const accessSessionState = useEnvironmentSessionState(primaryEnvironmentId);
    const currentAuthPolicy = desktopBridge ? null : (accessSessionState.data?.auth.policy ?? null);
    const savedEnvironments = environments.filter(
-@@ -337,5 +221,4 @@ function ConnectionsSettingsContent({
+     (environment) => environment.entry.target._tag !== "PrimaryConnectionTarget",
+@@ -340,7 +223,6 @@ function ConnectionsSettingsContent({
+   const listedEnvironments = savedEnvironments.filter(
      (environment) => !isDesktopLocalConnectionTarget(environment.entry.target),
    );
 -  const hasPinnedListedEnvironments = listedEnvironments.some((environment) => environment.pinned);
    const savedUpdateStates = useAtomValue(
      environmentUpdateStatesAtom(
-@@ -385,12 +268,4 @@ function ConnectionsSettingsContent({
+       environmentIdsKey(savedEnvironments.map(({ environmentId }) => environmentId)),
+@@ -388,14 +270,6 @@ function ConnectionsSettingsContent({
+   const [desktopServerExposureMutationError, setDesktopServerExposureMutationError] = useState<
      string | null
    >(null);
 -  const [createdPairingCredentials, setCreatedPairingCredentials] = useState<
@@ -2286,7 +2687,9 @@ index 893db32..b1f7e91 100644
 -  };
    const [addBackendDialogOpen, setAddBackendDialogOpen] = useState(false);
    const [routeTarget, setRouteTarget] = useState<EnvironmentPresentation | null>(null);
-@@ -421,5 +296,11 @@ function ConnectionsSettingsContent({
+   const [savedBackendError, setSavedBackendError] = useState<string | null>(null);
+@@ -424,7 +298,13 @@ function ConnectionsSettingsContent({
+   // The map is the page's main view where there is room; the list is its equivalent everywhere.
    const roomForMap = useMediaQuery("md");
    const [pickedEnvironmentsView, setPickedEnvironmentsView] = useState<"map" | "list" | null>(null);
 -  const environmentsView = roomForMap ? (pickedEnvironmentsView ?? "map") : "list";
@@ -2299,7 +2702,9 @@ index 893db32..b1f7e91 100644
 +  }
    const [removingSavedEnvironmentId, setRemovingSavedEnvironmentId] =
      useState<EnvironmentId | null>(null);
-@@ -464,26 +345,12 @@ function ConnectionsSettingsContent({
+   const [isUpdatingDesktopServerExposure, setIsUpdatingDesktopServerExposure] = useState(false);
+@@ -467,28 +347,14 @@ function ConnectionsSettingsContent({
+   const setDefaultAdvertisedEndpointKey = useUiStateStore(
      (state) => state.setDefaultAdvertisedEndpointKey,
    );
 -  const canReadAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessReadScope);
@@ -2329,7 +2734,9 @@ index 893db32..b1f7e91 100644
 +    canManageLocalBackend && desktopBridge ? desktopWslAccessStateAtom : null,
      m,
    );
-@@ -496,14 +363,9 @@ function ConnectionsSettingsContent({
+   const desktopWslState = desktopWsl.data;
+@@ -499,16 +365,11 @@ function ConnectionsSettingsContent({
+     desktopNetworkAccess.data?.advertisedEndpoints ?? EMPTY_ADVERTISED_ENDPOINTS;
    const desktopServerExposureError =
      desktopServerExposureMutationError ?? desktopNetworkAccess.error;
 -  const accessLists =
@@ -2345,19 +2752,40 @@ index 893db32..b1f7e91 100644
 +        directEndpoints: primaryEnvironment?.serverConfig?.directEndpoints,
        });
    const trimmedTailscaleServePortInput = tailscaleServePortInput.trim();
-@@ -703,5 +565,4 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+   const parsedTailscaleServePort = Number(trimmedTailscaleServePortInput);
+@@ -706,7 +567,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+     if (confirmed === true) await removeSavedBackend(environment);
    };
  
 -  const updateAccessSettings = useUpdateEnvironmentSettings(accessEnvironmentId);
    const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
    const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
-@@ -1102,5 +963,4 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
+@@ -735,11 +595,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+     !desktopServerExposureState?.endpointUrl &&
+     resolveCurrentOriginPairingUrl("", window.location.href) === null;
+   const pairingEndpoints =
+-    usesReportedAddresses && accessEnvironment
++    usesReportedAddresses && primaryEnvironment
+       ? connectedPairingEndpoints(
+           {
+-            entry: accessEnvironment.entry,
+-            directEndpoints: accessEnvironment.serverConfig?.directEndpoints,
++            entry: primaryEnvironment.entry,
++            directEndpoints: primaryEnvironment.serverConfig?.directEndpoints,
+             prepared: null,
+             connectHttpBaseUrl: undefined,
+           },
+@@ -1124,7 +984,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+     />
    );
  
 -  const accessServerConfig = accessEnvironment?.serverConfig ?? null;
    const renameDialog = renameEnvironment ? (
      <RenameEnvironmentDialog
-@@ -1119,557 +979,453 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+       open
+@@ -1141,566 +1000,459 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+       }}
      />
    ) : null;
 -  const accessPolicy = accessServerConfig?.managedPolicy;
@@ -2394,7 +2822,7 @@ index 893db32..b1f7e91 100644
 -              credentials: createdPairingCredentials,
 -              servedByEnvironment: isPrimaryAccess,
 -              endpointUrl: desktopServerExposureState?.endpointUrl,
--              endpoints: visibleDesktopAdvertisedEndpoints,
+-              endpoints: pairingEndpoints,
 -              defaultEndpointKey: defaultDesktopAdvertisedEndpointKey,
 -            },
 -          })}
@@ -2404,6 +2832,9 @@ index 893db32..b1f7e91 100644
 -              requests={connectDeviceRequests}
 -              canWrite={canWriteAccess}
 -            />
+-          ) : null}
+-          {accessEnvironment?.connection.phase === "connected" ? (
+-            <SharedThreadsSettings environmentId={accessEnvironmentId} />
 -          ) : null}
 -          <SettingsSection
 -            {...searchableSetting("connections-environment")}
@@ -2477,7 +2908,11 @@ index 893db32..b1f7e91 100644
 -                    <ServerUpdateProgress state={primaryServerUpdateState} />
 -                  ) : (
 -                    [
--                      primaryServerConfig?.environment.serverVersion ?? null,
+-                      primaryServerConfig === null
+-                        ? null
+-                        : primaryEnvironment?.connection.phase === "connected"
+-                          ? primaryServerConfig.environment.serverVersion
+-                          : gt`Last known host version ${{ version: primaryServerConfig.environment.serverVersion }}`,
 -                      primaryEnvironment?.displayUrl ?? null,
 -                    ]
 -                      .filter((value): value is string => value !== null)
@@ -2555,7 +2990,11 @@ index 893db32..b1f7e91 100644
 +              <ServerUpdateProgress state={primaryServerUpdateState} />
 +            ) : (
 +              [
-+                primaryServerConfig?.environment.serverVersion ?? null,
++                primaryServerConfig === null
++                  ? null
++                  : primaryEnvironment?.connection.phase === "connected"
++                    ? primaryServerConfig.environment.serverVersion
++                    : gt`Last known host version ${{ version: primaryServerConfig.environment.serverVersion }}`,
 +                primaryEnvironment?.displayUrl ?? null,
 +              ]
 +                .filter((value): value is string => value !== null)
@@ -3253,7 +3692,7 @@ index 893db32..b1f7e91 100644
    return (
 -    <SettingsPageContainer>
 -      {desktopBridge ? (
--        <SettingsSection id="this-app" title={gt`This app`}>
+-        <SettingsSection {...subsection("this-app")}>
 -          <LocalEnvironmentSetting />
 -        </SettingsSection>
 -      ) : null}
@@ -3335,7 +3774,9 @@ index 893db32..b1f7e91 100644
 -            footerId={searchableSetting("linked-environments").id}
              onAddEnvironment={openAddEnvironment}
              renderSavedEnvironment={(environment) =>
-@@ -1697,41 +1453,29 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+               listedEnvironments.some(
+@@ -1726,43 +1478,34 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+               />
              )}
            />
 -        ) : (
@@ -3346,7 +3787,7 @@ index 893db32..b1f7e91 100644
 +        localSharing={{
 +          servedByEnvironment: isPrimaryAccess,
 +          endpointUrl: desktopServerExposureState?.endpointUrl,
-+          endpoints: visibleDesktopAdvertisedEndpoints,
++          endpoints: pairingEndpoints,
 +          defaultEndpointKey: defaultDesktopAdvertisedEndpointKey,
 +        }}
 +        removingEnvironmentId={removingSavedEnvironmentId}
@@ -3397,10 +3838,15 @@ index 893db32..b1f7e91 100644
 -      </SettingsSection>
 +        }
 +      />
++      {primaryEnvironment?.connection.phase === "connected" ? (
++        <SharedThreadsSettings environmentId={primaryEnvironment.environmentId} />
++      ) : null}
 +      {localDialogs}
        {hasCloudPublicConfig() ? (
          <RemoveT3ConnectEnvironmentDialog
-@@ -1746,16 +1490,4 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+           environmentLabel={pendingT3ConnectRemoval?.label ?? null}
+@@ -1775,18 +1518,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+           }}
          />
        ) : null}
 -      {environmentsView === "list"
@@ -3417,11 +3863,14 @@ index 893db32..b1f7e91 100644
 -      <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
      </SettingsPageContainer>
    );
+ }
 diff --git a/apps/web/src/components/settings/DiagnosticsSettings.logic.ts b/apps/web/src/components/settings/DiagnosticsSettings.logic.ts
-index 411bf00..cab352f 100644
+index 411bf0052e..cab352fef3 100644
 --- a/apps/web/src/components/settings/DiagnosticsSettings.logic.ts
 +++ b/apps/web/src/components/settings/DiagnosticsSettings.logic.ts
-@@ -33 +33,136 @@ export function formatShortProcessName(process: {
+@@ -31,3 +31,138 @@ export function formatShortProcessName(process: {
+   const name = formatProcessName(process);
+   return name.length <= 42 ? name : `${graphemePrefix(name, 39)}...`;
  }
 +
 +export interface DiagnosticsReportInput {
@@ -3559,10 +4008,12 @@ index 411bf00..cab352f 100644
 +  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 +}
 diff --git a/apps/web/src/components/settings/DiagnosticsSettings.tsx b/apps/web/src/components/settings/DiagnosticsSettings.tsx
-index d0b30ef..ab4b2ff 100644
+index 6b67e77c49..72edf454f0 100644
 --- a/apps/web/src/components/settings/DiagnosticsSettings.tsx
 +++ b/apps/web/src/components/settings/DiagnosticsSettings.tsx
-@@ -11,4 +11,7 @@ import type {
+@@ -10,24 +10,30 @@ import {
+ } from "@t3tools/contracts/auth";
+ import type {
    ServerProcessDiagnosticsEntry,
 +  ServerProcessDiagnosticsResult,
 +  ServerProcessResourceHistoryResult,
@@ -3570,7 +4021,9 @@ index d0b30ef..ab4b2ff 100644
    ServerProcessSignal,
 +  ServerTraceDiagnosticsResult,
  } from "@t3tools/contracts/server";
-@@ -18,7 +21,10 @@ import {
+ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+ import { RefreshIcon } from "~/components/ui/refresh-icon";
+ import {
    AlertTriangleIcon,
 +  CheckIcon,
 +  ChevronDownIcon,
@@ -3583,18 +4036,28 @@ index d0b30ef..ab4b2ff 100644
 -  ChevronDownIcon,
 -  ChevronRightIcon,
  } from "lucide-react";
-@@ -28,3 +34,3 @@ import {
+ import {
+   isAtomCommandInterrupted,
+   squashAtomCommandFailure,
  } from "@t3tools/client-runtime/state/runtime";
 -import { useRef, useState, type ReactNode } from "react";
 +import { useMemo, useRef, useState, type ReactNode } from "react";
  import { msg, T, useGT, useMessages, Var } from "gt-react";
-@@ -37,2 +43,5 @@ import { formatBytes } from "../../lib/formatBytes";
+ import { useFormattingLocale } from "../../i18n/I18nProvider";
+ import type { MessageResolver } from "../../i18n/messages";
+@@ -36,6 +42,9 @@ import * as Option from "effect/Option";
+ 
+ import { formatBytes } from "../../lib/formatBytes";
  import { cn } from "../../lib/utils";
 +import { isElectron } from "../../env";
 +import { RELAY_NEW_ISSUE_URL } from "../../legalLinks";
 +import { useRunningAppVersion } from "../../state/desktopUpdate";
  import { ensureLocalApi } from "../../localApi";
-@@ -48,3 +57,8 @@ import { toastManager } from "../ui/toast";
+ import { useOpenInPreferredEditor } from "../../editorPreferences";
+ import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+@@ -47,7 +56,12 @@ import { ScrollArea } from "../ui/scroll-area";
+ import { Toggle, ToggleGroup } from "../ui/toggle-group";
+ import { toastManager } from "../ui/toast";
  import {
 +  buildDiagnosticsReport,
 +  diagnosticsChannel,
@@ -3603,7 +4066,11 @@ index d0b30ef..ab4b2ff 100644
    formatDiagnosticsDuration,
 +  formatDiagnosticsReport,
    formatProcessName,
-@@ -754,2 +768,107 @@ function DiagnosticsRefreshButton({
+   formatShortProcessName,
+ } from "./DiagnosticsSettings.logic";
+@@ -749,6 +763,111 @@ function DiagnosticsRefreshButton({
+   );
+ }
  
 +function DiagnosticsExport({
 +  trace,
@@ -3711,7 +4178,11 @@ index d0b30ef..ab4b2ff 100644
 +}
 +
  export function DiagnosticsSettingsPanel() {
-@@ -1413,2 +1532,7 @@ function DiagnosticsSettingsBody() {
+   const { environment } = useSettingsScope();
+   // Signals and pending UI state belong to one environment, so a scope switch starts fresh.
+@@ -1408,6 +1527,11 @@ function DiagnosticsSettingsBody() {
+           <EmptyRows label={isInitialLoading ? gt`Loading span names...` : gt`No spans found.`} />
+         )}
        </SettingsSection>
 +      <DiagnosticsExport
 +        trace={data ?? null}
@@ -3719,23 +4190,29 @@ index d0b30ef..ab4b2ff 100644
 +        resourceHistory={resourceData ?? null}
 +      />
        {exportFormEnvironmentId === environmentId && <TelemetryExportSettings />}
+     </SettingsPageContainer>
+   );
 diff --git a/apps/web/src/components/settings/FoldedSettingsSection.tsx b/apps/web/src/components/settings/FoldedSettingsSection.tsx
-index 9bb3f86..9dfef2f 100644
+index 9bb3f8634d..9dfef2f55f 100644
 --- a/apps/web/src/components/settings/FoldedSettingsSection.tsx
 +++ b/apps/web/src/components/settings/FoldedSettingsSection.tsx
-@@ -13,4 +13,5 @@ export function FoldedSettingsSection({
+@@ -12,12 +12,14 @@ export function FoldedSettingsSection({
+   summary,
    control,
    headerPlacement = "inside",
 +  embedded = false,
    children,
  }: {
-@@ -19,4 +20,5 @@ export function FoldedSettingsSection({
+   readonly id: string;
+   readonly title: ReactNode;
    readonly summary?: string | null;
    readonly control?: ReactNode;
 +  readonly embedded?: boolean;
    readonly headerPlacement?: "inside" | "outside";
    readonly children: ReactNode;
-@@ -66,5 +68,9 @@ export function FoldedSettingsSection({
+ }) {
+@@ -65,7 +67,11 @@ export function FoldedSettingsSection({
+ 
    return (
      <section id={id} ref={targetRef} tabIndex={-1} className="outline-none">
 -      <Collapsible open={open} onOpenChange={setOpen} render={<SettingsGroup divided={false} />}>
@@ -3746,42 +4223,59 @@ index 9bb3f86..9dfef2f 100644
 +      >
          {/* Controls drop below the title once it and 2.5rem of summary no longer fit beside them. */}
          <div className="flex flex-wrap items-center gap-x-4 px-3 sm:px-4">
+           <CollapsibleTrigger className="flex min-h-11 min-w-0 flex-1 basis-auto items-center gap-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring rounded-md">
 diff --git a/apps/web/src/components/settings/IntegrationsSettings.tsx b/apps/web/src/components/settings/IntegrationsSettings.tsx
-index 7e15b6b..26b8f56 100644
+index 1eb0310fdc..8e5e6c50b5 100644
 --- a/apps/web/src/components/settings/IntegrationsSettings.tsx
 +++ b/apps/web/src/components/settings/IntegrationsSettings.tsx
-@@ -884,3 +884,3 @@ function DeviceIntegrationSettings() {
+@@ -882,7 +882,7 @@ function DeviceIntegrationSettings() {
+ 
+   return (
      <>
 -      <SettingsSection id="devices" title={gt`Devices`}>
 +      <SettingsSection id="devices" title={gt`Mobile devices`}>
          <DeviceIntegrationControls
+           key={`${environmentId}:${JSON.stringify(search)}`}
+           environmentId={environmentId}
 diff --git a/apps/web/src/components/settings/LabsSettingsPanel.tsx b/apps/web/src/components/settings/LabsSettingsPanel.tsx
-index 5f0f1b5..d51b06e 100644
+index 891eb6a43d..079f0060f8 100644
 --- a/apps/web/src/components/settings/LabsSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/LabsSettingsPanel.tsx
-@@ -14,3 +14,3 @@ import { T, useGT, useMessages } from "gt-react";
+@@ -12,13 +12,12 @@ import {
+ import { T, useGT, useMessages } from "gt-react";
+ 
  import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 -import { isElectron } from "~/env";
 +import { useEnvironments } from "~/state/environments";
  import {
-@@ -20,3 +20,2 @@ import {
+   updateClientSettings,
+   useClientSettings,
+   useClientSettingsHydrationStatus,
  } from "~/hooks/useSettings";
 -import { isMacPlatform } from "~/lib/utils";
  import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
-@@ -42,5 +41,3 @@ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeConte
+ import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
+ import { Button } from "../ui/button";
+@@ -40,12 +39,14 @@ import {
+ } from "./useScopedSettings";
+ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
  import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
 -import { hasDesktopNotifications, hasNotificationSound } from "~/threadNotifications";
  import { threadPopoutsSupported } from "~/threadPopoutStore";
 -import { useNotificationMode } from "./useNotificationMode";
  
-@@ -48,2 +45,6 @@ export function LabsSettingsPanel() {
-   const gt = useGT();
+ export function LabsSettingsPanel() {
+   const subsection = useSettingsSubsection();
 +  const { environments } = useEnvironments();
 +  const guestSharingEnabled = environments.some(
 +    (environment) => environment.serverConfig?.settings.guestSharingEnabled === true,
 +  );
    return (
-@@ -57,3 +58,7 @@ export function LabsSettingsPanel() {
+     <SettingsPageContainer banner={<LabsNotice />}>
+       <SettingsSection {...subsection("beta")}>
+@@ -56,12 +57,15 @@ export function LabsSettingsPanel() {
+         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
+         <FoldBackgroundUpdatesRow />
          {/* Clerk is only mounted when this build has T3 Connect. */}
 -        {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
 +        {hasCloudPublicConfig() ? (
@@ -3790,11 +4284,16 @@ index 5f0f1b5..d51b06e 100644
 +          <GuestLinksRow />
 +        ) : null}
          <WorkflowsRow />
-@@ -62,3 +67,2 @@ export function LabsSettingsPanel() {
+         <WorkflowSkippedRunsRow />
+         <BackgroundCompactionRow />
          <FastWorktreeCheckoutRow />
 -        {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
          <DeleteOldToolCallsRow />
-@@ -215,45 +219,2 @@ function BroadcastModeRow() {
+       </SettingsSection>
+     </SettingsPageContainer>
+@@ -214,49 +218,6 @@ function BroadcastModeRow() {
+   );
+ }
  
 -function KeepRunningInTrayRow() {
 -  const searchableSetting = useSearchableSetting();
@@ -3840,26 +4339,34 @@ index 5f0f1b5..d51b06e 100644
 -}
 -
  function ThreadPopoutWindowsRow() {
-@@ -328,4 +289,4 @@ function GuestLinksRow() {
+   const searchableSetting = useSearchableSetting();
+   const settings = useScopedSettings();
+@@ -348,8 +309,8 @@ function GuestLinksRow() {
+         <T>
+           Share a thread with a guest who watches it live in a browser and sends messages you
            approve. Needs T3 Connect: sign in and link this machine in{" "}
 -          <Link to="/settings/access" className="underline underline-offset-2">
 -            Sharing & access
 +          <Link to="/settings/connections" className="underline underline-offset-2">
 +            Machines
            </Link>
+           . Turning it off stops every guest link.
+         </T>
 diff --git a/apps/web/src/components/settings/LoadBalancingSettings.tsx b/apps/web/src/components/settings/LoadBalancingSettings.tsx
-index f3f4da0..c01a9ce 100644
+index f3f4da0b19..c01a9cecb8 100644
 --- a/apps/web/src/components/settings/LoadBalancingSettings.tsx
 +++ b/apps/web/src/components/settings/LoadBalancingSettings.tsx
-@@ -70,4 +70,5 @@ export function LoadBalancingSettings({
+@@ -69,6 +69,7 @@ export function LoadBalancingSettings({
+   const { id, title } = searchableSetting("load-balancing");
    return (
      <FoldedSettingsSection
 +      embedded
        id={id}
        title={title}
+       summary={
 diff --git a/apps/web/src/components/settings/MobileAppSettingsRow.tsx b/apps/web/src/components/settings/MobileAppSettingsRow.tsx
 deleted file mode 100644
-index e12908f..0000000
+index e12908f0d7..0000000000
 --- a/apps/web/src/components/settings/MobileAppSettingsRow.tsx
 +++ /dev/null
 @@ -1,73 +0,0 @@
@@ -3937,35 +4444,45 @@ index e12908f..0000000
 -  );
 -}
 diff --git a/apps/web/src/components/settings/PullRequestRoutingSettings.tsx b/apps/web/src/components/settings/PullRequestRoutingSettings.tsx
-index 89a39af..1631b8e 100644
+index 89a39af368..1631b8ee7b 100644
 --- a/apps/web/src/components/settings/PullRequestRoutingSettings.tsx
 +++ b/apps/web/src/components/settings/PullRequestRoutingSettings.tsx
-@@ -71,4 +71,5 @@ export function PullRequestRoutingSettings({
+@@ -70,6 +70,7 @@ export function PullRequestRoutingSettings({
+   const { id, title } = searchableSetting("pull-request-routing");
    return (
      <FoldedSettingsSection
 +      embedded
        id={id}
        title={title}
+       summary={
 diff --git a/apps/web/src/components/settings/SavedEnvironmentRows.tsx b/apps/web/src/components/settings/SavedEnvironmentRows.tsx
-index 80d74d4..d83bb41 100644
+index b02e7c4dcc..0fcd5eaf92 100644
 --- a/apps/web/src/components/settings/SavedEnvironmentRows.tsx
 +++ b/apps/web/src/components/settings/SavedEnvironmentRows.tsx
-@@ -138,5 +138,5 @@ export function savedBackendStatus(
+@@ -137,7 +137,7 @@ export function savedBackendStatus(
+   }
  }
  
 -function useCopyMcpUrl() {
 +export function useCopyMcpUrl() {
    const messages = useMessages();
    const gt = useGT();
+   return useCopyToClipboard<{ url: string }>({
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index cc41792..d0b7efd 100644
+index e838b1b250..add4eb15a3 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
-@@ -3,3 +3,2 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+@@ -1,7 +1,6 @@
+ import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  
 -import { useAtomValue } from "@effect/atom-react";
  import { NotificationSettings } from "./NotificationSettings";
-@@ -12,11 +11,9 @@ import {
+ import { TelemetrySettings } from "./TelemetrySettings";
+ import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
+@@ -10,15 +9,13 @@ import {
+   DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
+   useResizeImageAttachments,
  } from "../../hooks/useResizeImageAttachments";
 -import { PRIVACY_POLICY_URL } from "../../legalLinks";
 +import { PRIVACY_POLICY_URL, SUPPORT_URL } from "../../legalLinks";
@@ -3979,7 +4496,11 @@ index cc41792..d0b7efd 100644
  import {
 -  AgentFeedbackMode,
    IDLE_COMPACTION_MODES,
-@@ -35,7 +32,3 @@ import {
+   globalIdleCompaction,
+   DEFAULT_UNIFIED_SETTINGS,
+@@ -33,19 +30,14 @@ import {
+   type ResponseStreamingMode,
+   type QuitConfirmationMode,
  } from "@t3tools/contracts/settings";
 -import {
 -  managedUpdatesDenial,
@@ -3988,7 +4509,8 @@ index cc41792..d0b7efd 100644
 -import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 +import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
  import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-@@ -44,6 +37,5 @@ import * as Equal from "effect/Equal";
+ import { resolvePastedPath } from "@t3tools/shared/path";
+ import * as Equal from "effect/Equal";
  import * as Schema from "effect/Schema";
 -import { HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 +import { DESKTOP_DOWNLOAD_URL, HOSTED_APP_CHANNEL } from "../../branding";
@@ -3996,22 +4518,38 @@ index cc41792..d0b7efd 100644
  import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 -import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
  import {
-@@ -59,3 +51,2 @@ import { TraitsPicker } from "../chat/TraitsPicker";
+   canCheckForUpdate,
+   getDesktopUpdateButtonTooltip,
+@@ -57,7 +49,6 @@ import {
+ import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+ import { TraitsPicker } from "../chat/TraitsPicker";
  import { isElectron } from "../../env";
 -import { buildHostedChannelSelectionUrl, type HostedAppChannel } from "../../hostedPairing";
  import {
-@@ -77,4 +68,4 @@ import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettin
+   readAppearanceModePreference,
+   readThemeHalves,
+@@ -75,8 +66,8 @@ import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
+ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
+ import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
  import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 -import { useDesktopUpdateState, useRunningAppVersion } from "../../state/desktopUpdate";
 -import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
 +import { useDesktopUpdateState } from "../../state/desktopUpdate";
 +import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
  import {
-@@ -97,3 +88,2 @@ import {
+   getTextGenerationModelOptionsByInstance,
+   resolveAppModelSelectionState,
+@@ -95,7 +86,6 @@ import {
+ import { isMacPlatform } from "../../lib/utils";
+ import {
    useEnvironmentProvidersIgnoringCheckedAt,
 -  useEnvironments,
    usePrimaryEnvironmentId,
-@@ -138,11 +128,4 @@ import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
+ } from "../../state/environments";
+ import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+@@ -136,15 +126,8 @@ import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
+ import { AdvancedSettings } from "./AdvancedSettings";
+ import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
  import { StorageCleanupSections } from "./StorageSettings";
 -import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
 -import { environmentIdsKey } from "~/state/environmentAtomList";
@@ -4023,7 +4561,11 @@ index cc41792..d0b7efd 100644
 -import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 -import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
  
-@@ -188,13 +171,3 @@ function AboutVersionSection() {
+ const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
+   turn: msg("Wait for the full response"),
+@@ -186,50 +169,15 @@ function AboutVersionSection() {
+   const gt = useGT();
+   const messages = useMessages();
    const updateState = useDesktopUpdateState();
 -  const appVersion = useRunningAppVersion();
 -  const [switchChannel, setSwitchChannel] = useState<DesktopUpdateChannel | null>(null);
@@ -4037,11 +4579,13 @@ index cc41792..d0b7efd 100644
 -  // A second run would replace the first run's progress and local download.
 -  const updateRun = useUpdateEverythingRun();
    const checkProviderUpdates = useCheckProviderUpdates();
-@@ -202,3 +175,2 @@ function AboutVersionSection() {
+ 
    const hasDesktopBridge = typeof window !== "undefined" && Boolean(window.desktopBridge);
 -  const selectedUpdateChannel = updateState?.channel ?? "latest";
    // The desktop updates this machine, whose policy the primary environment reports.
-@@ -208,26 +180,2 @@ function AboutVersionSection() {
+   const primaryPolicy = usePrimaryManagedPolicy();
+   const updatesDenial = hasDesktopBridge
+     ? managedUpdatesDenial(primaryPolicy, messages)
      : undefined;
 -  const nightlyDeniedBy =
 -    hasDesktopBridge && primaryPolicy?.limits?.updates?.allowNightly === false
@@ -4068,20 +4612,32 @@ index cc41792..d0b7efd 100644
 -        ),
 -    ).length;
  
-@@ -302,4 +250,3 @@ function AboutVersionSection() {
+   const handleButtonClick = async () => {
+     const bridge = window.desktopBridge;
+@@ -300,8 +248,7 @@ function AboutVersionSection() {
+   const statusLabel: Record<string, string> = {
+     checking: gt`Checking…`,
      downloading: gt`Downloading…`,
 -    // Off its track, "up to date" only means no switch is pending; Review moves it.
 -    ...(appOffTrack ? {} : { "up-to-date": gt`Up to Date` }),
 +    "up-to-date": gt`Up to Date`,
    };
-@@ -315,5 +262,3 @@ function AboutVersionSection() {
+   const buttonLabel =
+     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
+@@ -313,9 +260,7 @@ function AboutVersionSection() {
+         <Button
+           size="xs"
            variant="link"
 -          onClick={() =>
 -            void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
 -          }
 +          onClick={() => void ensureLocalApi().shell.openExternal(DESKTOP_DOWNLOAD_URL)}
          >
-@@ -355,111 +300,3 @@ function AboutVersionSection() {
+           <T>Open downloads</T>
+         </Button>
+@@ -353,115 +298,7 @@ function AboutVersionSection() {
+           </Tooltip>
+         }
        />
 -      {hasDesktopBridge ? (
 -        <SettingsRow
@@ -4193,17 +4749,29 @@ index cc41792..d0b7efd 100644
 -        <UpdateTrackSwitchDialog channel={switchChannel} onClose={() => setSwitchChannel(null)} />
 -      )}
      </>
-@@ -532,5 +369,2 @@ export function useSettingsRestore(onRestored?: () => void) {
+   );
+ }
+@@ -530,9 +367,6 @@ export function useSettingsRestore(onRestored?: () => void) {
+     DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded
+       ? [gt`Only when a thread needs you`]
        : []),
 -    ...(isElectron && !settings.hostRequestNotificationsEnabled
 -      ? [gt`T3 Connect join requests`]
 -      : []),
      ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
-@@ -737,3 +571,2 @@ export function useSettingsRestore(onRestored?: () => void) {
+       ? [gt`In-app notifications`]
+       : []),
+@@ -735,7 +569,6 @@ export function useSettingsRestore(onRestored?: () => void) {
+       usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
+       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
        notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
 -      hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
        inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
-@@ -924,22 +757,2 @@ export function GeneralSettingsPanel() {
+       notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
+       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
+@@ -923,26 +756,6 @@ export function GeneralSettingsPanel() {
+             />
+           }
          />
 -        {isElectron ? (
 -          <SettingsRow
@@ -4226,14 +4794,22 @@ index cc41792..d0b7efd 100644
 -          />
 -        ) : null}
        </SettingsSection>
-@@ -1325,6 +1138,2 @@ export function GeneralSettingsPanel() {
+ 
+       <SettingsSection {...subsection("sidebar")}>
+@@ -1324,10 +1137,6 @@ export function GeneralSettingsPanel() {
+           }
+         />
        </SettingsSection>
 -
 -      <SettingsSection id="privacy" title={gt`Privacy & telemetry`}>
 -        <TelemetrySettings />
 -      </SettingsSection>
      </SettingsPageContainer>
-@@ -2578,69 +2387,12 @@ export function ThreadsSettingsPanel() {
+   );
+ }
+@@ -2580,73 +2389,16 @@ export function ThreadsSettingsPanel() {
+   );
+ }
  
 -const AGENT_FEEDBACK_MODES = AgentFeedbackMode.literals;
 -const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
@@ -4308,17 +4884,25 @@ index cc41792..d0b7efd 100644
 +          <T>Off</T>
 +        </span>
        }
-@@ -2655,5 +2407,3 @@ export function MaintenanceSettingsPanel() {
+     />
+   );
+@@ -2658,9 +2410,7 @@ export function MaintenanceSettingsPanel() {
+   const gt = useGT();
+   const settings = useScopedSettings();
    const updateSettings = useUpdateScopedSettings();
 -  const { scope, environment, connectedEnvironments, configPending } = useSettingsScope();
 -  const environmentId = environment?.environmentId ?? null;
 -  const isEnvironmentScope = scope.environmentIds.length === 1 && environmentId !== null;
 +  const { connectedEnvironments, configPending } = useSettingsScope();
    const hasServerTargets = connectedEnvironments.length > 0;
-@@ -2765,25 +2515,2 @@ export function MaintenanceSettingsPanel() {
+ 
+   return (
+@@ -2768,29 +2518,6 @@ export function MaintenanceSettingsPanel() {
+       </SettingsSection>
+ 
        <StorageCleanupSections />
 -
--      <SettingsSection id="diagnostics-section" title={gt`Diagnostics`}>
+-      <SettingsSection {...subsection("diagnostics-section")}>
 -        <AgentFeedbackRow />
 -        <SettingsRow
 -          {...setting("diagnostics")}
@@ -4341,24 +4925,36 @@ index cc41792..d0b7efd 100644
 -        />
 -      </SettingsSection>
      </SettingsPageContainer>
-@@ -2795,3 +2522,2 @@ export function AboutSettingsPanel() {
+   );
+ }
+@@ -2799,11 +2526,9 @@ export function AboutSettingsPanel() {
+   const subsection = useSettingsSubsection();
+   const setting = useSearchableSetting();
    const gt = useGT();
 -  const messages = useMessages();
    const primaryPolicy = usePrimaryManagedPolicy();
-@@ -2799,3 +2525,2 @@ export function AboutSettingsPanel() {
+   // The Welcome page sets up this computer, so it needs one.
    const primaryEnvironmentId = usePrimaryEnvironmentId();
 -  const telemetryOff = managedTelemetryOffMessage(primaryPolicy, messages);
    return (
-@@ -2833,3 +2558,2 @@ export function AboutSettingsPanel() {
+     <SettingsPageContainer>
+       <SettingsSection {...subsection("about")}>
+@@ -2837,11 +2562,10 @@ export function AboutSettingsPanel() {
+             />
+           </>
          )}
 -        <MobileAppSettingsRow />
          {primaryEnvironmentId === null ? null : (
-@@ -2837,3 +2561,3 @@ export function AboutSettingsPanel() {
+           <SettingsRow
              {...setting("welcome-page")}
 -            description={gt`See your agents, import projects, and set up your phone.`}
 +            description={gt`See your agents and import projects.`}
              control={
-@@ -2850,2 +2574,33 @@ export function AboutSettingsPanel() {
+               // The agents hash opens setup itself, past the first-run sign-in step.
+               <Button
+@@ -2854,16 +2578,43 @@ export function AboutSettingsPanel() {
+             }
+           />
          )}
 +        <SettingsRow
 +          title={gt`Support`}
@@ -4375,7 +4971,7 @@ index cc41792..d0b7efd 100644
 +        />
 +      </SettingsSection>
 +
-+      <SettingsSection id="privacy-diagnostics" title={gt`Privacy & diagnostics`}>
++      <SettingsSection {...subsection("privacy-diagnostics")}>
 +        <TelemetrySettings />
 +        <AgentFeedbackRow />
 +        <SettingsRow
@@ -4392,7 +4988,9 @@ index cc41792..d0b7efd 100644
 +          }
 +        />
        </SettingsSection>
-@@ -2855,7 +2610,3 @@ export function AboutSettingsPanel() {
+ 
+       <SettingsSection id="legal" title={gt`Legal`}>
+         <SettingsRow
            {...setting("privacy-policy")}
 -          description={
 -            telemetryOff === undefined
@@ -4401,35 +4999,45 @@ index cc41792..d0b7efd 100644
 -          }
 +          description={gt`Relay collects no telemetry. It sends no product usage data, error reports, or diagnostics from this app. Data leaves this device only when you export a file or file a report yourself.`}
            control={
+             <Button
+               render={<a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer noopener" />}
 diff --git a/apps/web/src/components/settings/SettingsScopeSentence.tsx b/apps/web/src/components/settings/SettingsScopeSentence.tsx
-index 358fca9..940fb13 100644
+index 358fca9308..940fb13b61 100644
 --- a/apps/web/src/components/settings/SettingsScopeSentence.tsx
 +++ b/apps/web/src/components/settings/SettingsScopeSentence.tsx
-@@ -1,4 +1,3 @@
+@@ -1,5 +1,4 @@
  import { useAtomValue } from "@effect/atom-react";
 -import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
  import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
  import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
-@@ -41,5 +40,5 @@ import {
+ import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
+@@ -40,7 +39,7 @@ import {
+   MenuTrigger,
  } from "../ui/menu";
  import { PickerRowContent } from "../ui/picker-row-content";
 -import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 +import { useOptionalSettingsScope } from "./SettingsScopeContext";
  import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
  import {
-@@ -61,5 +60,4 @@ import {
+   ALL_CHECKOUTS_VALUE,
+@@ -60,7 +59,6 @@ import {
+   settingsScopeEnvironmentLabels,
    settingsScopeProjectMachines,
  } from "./settingsScopeAxis";
 -import { useAccessEnvironment } from "./useAccessEnvironment";
  import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
  
-@@ -88,5 +86,4 @@ export function SettingsScopeSentence() {
+ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
+@@ -87,7 +85,6 @@ export function SettingsScopeSentence() {
+   const scope = useOptionalSettingsScope();
    const pathname = useRenderedSettingsPathname();
    const { environments } = useEnvironments();
 -  if (pathname === "/settings/access") return <AccessScopeSentence />;
    if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
    const props: SettingsScopeMenuProps = {
-@@ -162,26 +159,4 @@ export function SettingsScopeSentence() {
+     value: scope.search,
+@@ -161,28 +158,6 @@ export function SettingsScopeSentence() {
+   );
  }
  
 -/** Access has no projects, so a picked one is left alone and not shown. */
@@ -4456,21 +5064,27 @@ index 358fca9..940fb13 100644
 -
  interface ScopeOption {
    value: string;
+   label: string;
 diff --git a/apps/web/src/components/settings/SettingsSidebarNav.tsx b/apps/web/src/components/settings/SettingsSidebarNav.tsx
-index d43416c..4f207d7 100644
+index d43416c392..4f207d7eb0 100644
 --- a/apps/web/src/components/settings/SettingsSidebarNav.tsx
 +++ b/apps/web/src/components/settings/SettingsSidebarNav.tsx
-@@ -130,3 +130,4 @@ const SETTINGS_SECTION_ICONS: Readonly<
+@@ -128,7 +128,8 @@ const SETTINGS_SECTION_ICONS: Readonly<
+ 
+ // Detail pages without a nav entry highlight the page that links to them.
  const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
 -  "/settings/diagnostics": "/settings/maintenance",
 +  "/settings/diagnostics": "/settings/about",
 +  "/settings/access": "/settings/connections",
    "/settings/open-source-licenses": "/settings/about",
+ };
+ 
 diff --git a/apps/web/src/components/settings/TelemetrySettings.tsx b/apps/web/src/components/settings/TelemetrySettings.tsx
-index 9c4b52f..a2aa993 100644
+index 9c4b52f572..a2aa9935b1 100644
 --- a/apps/web/src/components/settings/TelemetrySettings.tsx
 +++ b/apps/web/src/components/settings/TelemetrySettings.tsx
-@@ -2,43 +2,17 @@ import { useAtomValue } from "@effect/atom-react";
+@@ -1,46 +1,20 @@
+ import { useAtomValue } from "@effect/atom-react";
  import {
 -  fullTelemetryTargets,
 -  reviewedRaises,
@@ -4522,7 +5136,11 @@ index 9c4b52f..a2aa993 100644
 -  );
 -}
  
-@@ -78,43 +52,4 @@ export function useTelemetryLockedOffMessage(): string | undefined {
+ /** Why a host keeps its level, in a few words. */
+ function useHostNote() {
+@@ -76,245 +50,135 @@ export function useTelemetryLockedOffMessage(): string | undefined {
+     : undefined;
+ }
  
 -function HostList({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> }) {
 -  const m = useMessages();
@@ -4568,7 +5186,7 @@ index 9c4b52f..a2aa993 100644
 +/** A remote computer keeps its own telemetry setting; Relay only shows or changes it when asked. */
 +function RemoteHostRow({ host }: { readonly host: TelemetryHost }) {
    const gt = useGT();
-@@ -122,27 +57,25 @@ function TelemetryChangeDialog({
+   const m = useMessages();
    const note = useHostNote();
 -  const failedNames = useFailedNames();
 -  const local = useLocalTelemetryTier();
@@ -4618,7 +5236,7 @@ index 9c4b52f..a2aa993 100644
 +      );
 +    }
    };
-@@ -150,56 +83,40 @@ function TelemetryChangeDialog({
+ 
    return (
 -    <AlertDialog open onOpenChange={(open) => (open || saving ? undefined : onClose([]))}>
 -      <AlertDialogPopup>
@@ -4711,7 +5329,7 @@ index 9c4b52f..a2aa993 100644
 +      )}
 +    </li>
    );
-@@ -207,44 +124,13 @@ function TelemetryChangeDialog({
+ }
  
 -/** The telemetry level of this device and the hosts it reaches. */
 +/** Privacy and telemetry for this device, plus any remote computers connected to it. */
@@ -4764,7 +5382,7 @@ index 9c4b52f..a2aa993 100644
 +      ? hosts
 +      : hosts.filter((host) => host.environmentId !== primaryEnvironmentId);
  
-@@ -252,10 +138,10 @@ export function TelemetrySettings() {
+   return (
      <SettingsRow
 -      {...setting("telemetry")}
 +      title={gt`Telemetry`}
@@ -4781,12 +5399,16 @@ index 9c4b52f..a2aa993 100644
 +            a report yourself.
 +          </T>{" "}
            <a
-@@ -266,3 +152,3 @@ export function TelemetrySettings() {
+             className="underline underline-offset-2 hover:text-foreground"
+             href={PRIVACY_POLICY_URL}
+             target="_blank"
+             rel="noreferrer noopener"
            >
 -            <T>Learn more</T>
 +            <T>Privacy</T>
            </a>
-@@ -271,48 +157,26 @@ export function TelemetrySettings() {
+         </>
+       }
        control={
 -        <div className="w-full sm:w-40">
 -          <Select
@@ -4856,51 +5478,72 @@ index 9c4b52f..a2aa993 100644
 +          </ul>
 +        </div>
        )}
+     </SettingsRow>
+   );
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 0935b16..074af2a 100644
+index c03b72fca7..0c5a7dea9b 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -83,4 +83,6 @@ export interface SettingsSearchItem {
+@@ -82,6 +82,8 @@ export interface SettingsSearchItem {
+   readonly textGeneratorsOnly?: boolean;
    readonly secondary?: boolean;
    readonly requiresThreadAutoSettlement?: boolean;
 +  /** Keeps the title lookup for a row while leaving the row out of search results. */
 +  readonly hiddenFromSearch?: boolean;
  }
  
-@@ -116,5 +118,5 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
+ export interface SettingsSearchAvailability {
+@@ -115,13 +117,13 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
+   "/settings/providers": msg("Providers"),
    "/settings/threads": msg("Threads"),
    "/settings/browser": msg("Browser"),
 -  "/settings/devices": msg("Devices"),
 +  "/settings/devices": msg("Mobile devices"),
    "/settings/scheduled-tasks": msg("Scheduled tasks"),
    "/settings/tools": msg("Tools"),
-@@ -122,5 +124,5 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
+   "/settings/source-control": msg("Source control & issues"),
    "/settings/worktrees": msg("Worktrees"),
    "/settings/connections": msg("Machines"),
 -  "/settings/access": msg("Sharing & access"),
 +  "/settings/access": msg("Machines"),
    "/settings/secrets": msg("Secrets"),
    "/settings/maintenance": msg("Maintenance"),
-@@ -137,5 +139,4 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> =
+   "/settings/labs": msg("Labs"),
+@@ -136,7 +138,6 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
+ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {
    ...SETTINGS_SECTION_LABELS,
    "/settings/source-control": msg({ context: "settings navigation item" })`Source control & issues`,
 -  "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,
  };
  
-@@ -178,5 +179,5 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+ type SettingsNavGroup = {
+@@ -177,7 +178,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+   },
    {
      heading: msg("Connections"),
 -    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],
 +    paths: ["/settings/connections", "/settings/secrets"],
    },
    {
-@@ -660,4 +661,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     heading: msg("More"),
+@@ -667,12 +668,14 @@ const SETTINGS_ROWS = [
+     title: msg("Guest links"),
      to: "/settings/labs",
      scope: "environment-defaults",
 +    cloudOnly: true,
      searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
    },
-@@ -855,8 +857,6 @@ const SETTINGS_SEARCH_ITEMS = [
+   {
+     id: "shared-threads",
+     title: msg("Shared threads"),
+-    to: "/settings/access",
++    to: "/settings/connections",
++    cloudOnly: true,
+     searchTerms: [msg("guest link stop sharing revoke end access")],
+   },
+   {
+@@ -872,10 +875,8 @@ const SETTINGS_ROWS = [
+   {
      id: "keep-running-in-tray",
      title: msg("Keep running in tray"),
 -    to: "/settings/labs",
@@ -4911,7 +5554,9 @@ index 0935b16..074af2a 100644
 +    searchTerms: [msg("system tray background desktop close window minimize hide server agents")],
      desktopOnly: true,
      nonMacOnly: true,
-@@ -915,11 +915,4 @@ const SETTINGS_SEARCH_ITEMS = [
+   },
+@@ -932,13 +933,6 @@ const SETTINGS_ROWS = [
+     to: "/settings/general",
      searchTerms: [msg("notification sound quiet completion finished approval input failure")],
    },
 -  {
@@ -4919,17 +5564,21 @@ index 0935b16..074af2a 100644
 -    title: msg("T3 Connect join requests"),
 -    to: "/settings/general",
 -    desktopOnly: true,
--    searchTerms: [msg("Notifications"), msg("Add machine")],
+-    searchTerms: [msg("Add machine")],
 -  },
    {
      id: "in-app-notifications",
-@@ -932,4 +925,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("In-app notifications"),
+@@ -949,6 +943,7 @@ const SETTINGS_ROWS = [
+     id: "telemetry",
      title: msg("Telemetry"),
      to: "/settings/general",
 +    hiddenFromSearch: true,
      searchTerms: [
        msg("Privacy & telemetry"),
-@@ -1207,23 +1201,21 @@ const SETTINGS_SEARCH_ITEMS = [
+       msg(
+@@ -1215,25 +1210,23 @@ const SETTINGS_ROWS = [
+     searchTerms: [msg("about check for updates download install upgrade release")],
    },
    {
 -    id: "update-track",
@@ -4963,20 +5612,26 @@ index 0935b16..074af2a 100644
 -  },
    {
      id: "welcome-page",
-@@ -1250,5 +1242,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Welcome page"),
+@@ -1258,7 +1251,7 @@ const SETTINGS_ROWS = [
+   {
      id: "diagnostics",
      title: msg("Diagnostics"),
 -    to: "/settings/maintenance",
 +    to: "/settings/about",
      searchTerms: [
        msg("Trace Diagnostics"),
-@@ -1271,4 +1263,5 @@ const SETTINGS_SEARCH_ITEMS = [
+       msg("Span Logs"),
+@@ -1279,6 +1272,7 @@ const SETTINGS_ROWS = [
+     id: "agent-feedback",
      title: msg("Agent feedback"),
      to: "/settings/maintenance",
 +    hiddenFromSearch: true,
      scope: "environment-defaults",
      agentFeedbackOnly: true,
-@@ -1664,6 +1657,6 @@ const SETTINGS_SEARCH_ITEMS = [
+     searchTerms: [
+@@ -1669,14 +1663,14 @@ const SETTINGS_ROWS = [
+   },
    {
      id: "all-clients",
 -    title: msg("Clients on every environment"),
@@ -4985,91 +5640,114 @@ index 0935b16..074af2a 100644
 +    to: "/settings/connections",
      searchTerms: [msg("devices browsers sessions access revoke last connected everywhere")],
    },
-@@ -1671,5 +1664,5 @@ const SETTINGS_SEARCH_ITEMS = [
+   {
      id: "environment-icon",
      title: msg("Environment icon"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "connections-environment",
      searchTerms: [msg("machine glyph sidebar mac mini studio laptop desktop server cloud vm")],
-@@ -1685,5 +1678,5 @@ const SETTINGS_SEARCH_ITEMS = [
+   },
+@@ -1690,7 +1684,7 @@ const SETTINGS_ROWS = [
+   {
      id: "network-access",
      title: msg("Network access"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "connections-environment",
      searchTerms: [msg("expose backend remote pairing local machine interfaces host restart")],
-@@ -1693,5 +1686,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     localBackendManagementOnly: true,
+@@ -1698,7 +1692,7 @@ const SETTINGS_ROWS = [
+   {
      id: "tailscale-https",
      title: msg("Tailscale HTTPS"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "connections-environment",
      searchTerms: [msg("serve magicdns endpoint remote secure network")],
-@@ -1702,5 +1695,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     desktopOnly: true,
+@@ -1707,7 +1701,7 @@ const SETTINGS_ROWS = [
+   {
      id: "wsl-backend",
      title: msg("WSL backend"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      searchTerms: [
        msg(
-@@ -1717,5 +1710,5 @@ const SETTINGS_SEARCH_ITEMS = [
+         "windows subsystem linux distro second server projects stop windows backend restart wsl only",
+@@ -1722,7 +1716,7 @@ const SETTINGS_ROWS = [
+     id: "t3-connect",
      localEnvironmentOnly: true,
      title: msg("T3 Connect"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "access-settings",
      searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t3 chat")],
-@@ -1727,5 +1720,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     desktopOnly: true,
+@@ -1732,14 +1726,14 @@ const SETTINGS_ROWS = [
+     id: "mcp-url",
      localEnvironmentOnly: true,
      title: msg("MCP URL"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "connections-environment",
      searchTerms: [msg("outside agents chatgpt claude codex hosted bot oauth server address copy")],
-@@ -1734,5 +1727,5 @@ const SETTINGS_SEARCH_ITEMS = [
+   },
+   {
      id: "connect-device-approval",
      title: msg("Require approval for new devices"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "access-settings",
      searchTerms: [
-@@ -1746,5 +1739,5 @@ const SETTINGS_SEARCH_ITEMS = [
+       msg("t3 connect devices approve deny trust revoke pairing code security account"),
+@@ -1751,7 +1745,7 @@ const SETTINGS_ROWS = [
+     id: "hold-webhooks-while-offline",
      localEnvironmentOnly: true,
      title: msg("Hold webhooks while offline"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "access-settings",
      searchTerms: [msg("webhook automations offline queue mailbox t3 connect")],
-@@ -1756,5 +1749,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     cloudOnly: true,
+@@ -1761,7 +1755,7 @@ const SETTINGS_ROWS = [
+     id: "publish-agent-activity",
      localEnvironmentOnly: true,
      title: msg("Publish agent activity"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "access-settings",
      searchTerms: [msg("mobile push notifications live activities cloud tunnel")],
-@@ -1764,5 +1757,5 @@ const SETTINGS_SEARCH_ITEMS = [
+     cloudOnly: true,
+@@ -1769,7 +1763,7 @@ const SETTINGS_ROWS = [
+   {
      id: "preview-tunnel",
      title: msg("Preview tunnel"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      targetId: "access-settings",
      searchTerms: [
-@@ -1773,5 +1766,5 @@ const SETTINGS_SEARCH_ITEMS = [
+       msg("localhost loopback port forwarding open on this device browser tabs stream security"),
+@@ -1778,7 +1772,7 @@ const SETTINGS_ROWS = [
+   {
      id: "connections-environment",
      title: msg("This machine"),
 -    to: "/settings/access",
 +    to: "/settings/connections",
      searchTerms: [
        msg(
-@@ -1783,5 +1776,5 @@ const SETTINGS_SEARCH_ITEMS = [
+         "connections server backend local remote access administrative permissions scope pairing links qr code authorized clients sessions revoke endpoint",
+@@ -1788,7 +1782,7 @@ const SETTINGS_ROWS = [
+   {
      id: "linked-environments",
      peerLinksOnly: true,
 -    title: msg("Linked environments"),
 +    title: msg("Agent links"),
      to: "/settings/connections",
      targetId: "linked-environments",
-@@ -1792,5 +1785,9 @@ const SETTINGS_SEARCH_ITEMS = [
+     searchTerms: [msg("link peer another machine vps agents work there handoff pairing code")],
+@@ -1797,7 +1791,11 @@ const SETTINGS_ROWS = [
+     id: "remote-environments",
      title: msg("Machines"),
      to: "/settings/connections",
 -    searchTerms: [msg("environments health machines add pair backend host code ssh config agent tunnel saved t3 connect")],
@@ -5080,19 +5758,57 @@ index 0935b16..074af2a 100644
 +    ],
    },
    {
-@@ -1988,4 +1985,5 @@ export function filterAvailableSettingsSearchItems(
+     id: "relay-hub",
+@@ -1857,7 +1855,6 @@ const SETTINGS_SUBSECTIONS = {
+       "thread-notifications",
+       "notifications-only-when-needed",
+       "in-app-notifications",
+-      "host-request-notifications",
+     ],
+   },
+   sidebar: {
+@@ -1924,7 +1921,7 @@ const SETTINGS_SUBSECTIONS = {
+     title: msg("Background activity"),
+     rows: ["background-activity", "keep-awake-while-agents-work", "git-fetch-interval"],
+   },
+-  "diagnostics-section": { title: msg("Diagnostics"), rows: ["agent-feedback", "diagnostics"] },
++  "privacy-diagnostics": { title: msg("Privacy & diagnostics"), rows: ["diagnostics"] },
+   browser: {
+     title: msg("Browsing"),
+     rows: [
+@@ -2048,13 +2045,12 @@ const SETTINGS_SUBSECTIONS = {
+       "workflow-skipped-runs",
+       "background-compaction-beta",
+       "worktree-fast-checkout",
+-      "keep-running-in-tray",
+       "delete-old-tool-calls",
+     ],
+   },
+   about: {
+     title: msg("App"),
+-    rows: ["app-version", "update-track", "cli-command", "mobile-app", "welcome-page"],
++    rows: ["app-version", "cli-command", "welcome-page"],
+   },
+ } satisfies Record<string, { title: string | Msg; rows: SettingsSearchItemId[] }>;
+ 
+@@ -2228,6 +2224,7 @@ export function filterAvailableSettingsSearchItems(
+   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
    return items.filter(
      (item) =>
 +      !item.hiddenFromSearch &&
        (!item.cloudOnly || availability.hasCloudPublicConfig) &&
        (!item.environmentOnly || availability.hasEnvironment) &&
-@@ -2014,4 +2012,5 @@ export function settingsForThisPlatform(
+       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
+@@ -2254,6 +2251,7 @@ export function settingsForThisPlatform(
+   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
    return items.filter(
      (item) =>
 +      !item.hiddenFromSearch &&
        (isElectron || item.desktopOnly !== true) &&
        (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
-@@ -2050,4 +2049,7 @@ export function searchSettings(
+       (!item.macOnly || isMacPlatform(platform)) &&
+@@ -2290,6 +2288,9 @@ export function searchSettings(
+         normalizeSearchText(mSource(SETTINGS_SECTION_LABELS[item.to])),
          displayedTitle,
          normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
 +        ...(item.to === "/settings/connections" || item.to === "/settings/access"
@@ -5100,17 +5816,24 @@ index 0935b16..074af2a 100644
 +          : []),
          normalizeSearchText(displayedNavLabel),
          ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mSource(term))),
+         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-index f46d659..ce5287b 100644
+index a672cd536c..7152dde021 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 +++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-@@ -3,4 +3,4 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+@@ -1,8 +1,8 @@
+ import { useAtomValue } from "@effect/atom-react";
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 +import { DESKTOP_DOWNLOAD_URL } from "../../branding";
  import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 -import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
  import * as Schema from "effect/Schema";
-@@ -241,9 +241,3 @@ export async function confirmAndInstallLocalUpdate(
+ import { ArrowUpCircleIcon, TriangleAlertIcon } from "lucide-react";
+ import { getMessages, msg, T, useGT, useMessages } from "gt-react";
+@@ -239,13 +239,7 @@ export async function confirmAndInstallLocalUpdate(
+   await installLocalUpdate(bridge, version);
+ }
  
 -function ManualUpdateNotice({
 -  version,
@@ -5121,18 +5844,28 @@ index f46d659..ce5287b 100644
 -}) {
 +function ManualUpdateNotice({ version }: { version: string }) {
    const gt = useGT();
-@@ -276,3 +270,3 @@ function ManualUpdateNotice({
+   const messages = useMessages();
+   const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
+@@ -274,7 +268,7 @@ function ManualUpdateNotice({
+             </Button>
+             <Button
                size="sm"
 -              onClick={() => void ensureLocalApi().shell.openExternal(desktopDownloadPage(channel))}
 +              onClick={() => void ensureLocalApi().shell.openExternal(DESKTOP_DOWNLOAD_URL)}
              >
-@@ -728,3 +722,3 @@ function SidebarUpdateControl() {
+               <T>Open downloads</T>
+             </Button>
+@@ -731,7 +725,7 @@ function SidebarUpdateControl() {
+   return (
+     <>
        {manualVersion && state && !run ? (
 -        <ManualUpdateNotice version={manualVersion} channel={state.channel} />
 +        <ManualUpdateNotice version={manualVersion} />
        ) : null}
+       {control}
+       {confirmDialog}
 diff --git a/apps/web/src/legalLinks.ts b/apps/web/src/legalLinks.ts
-index 2c42b81..8268072 100644
+index 2c42b81435..82680720aa 100644
 --- a/apps/web/src/legalLinks.ts
 +++ b/apps/web/src/legalLinks.ts
 @@ -1 +1,6 @@
@@ -5144,10 +5877,11 @@ index 2c42b81..8268072 100644
 +export const PRIVACY_POLICY_URL = `${RELAY_REPOSITORY_URL}#privacy`;
 +export const SUPPORT_URL = RELAY_ISSUES_URL;
 diff --git a/apps/web/src/lib/bootError.ts b/apps/web/src/lib/bootError.ts
-index 8a56640..948cb2e 100644
+index 8a566402e1..948cb2e932 100644
 --- a/apps/web/src/lib/bootError.ts
 +++ b/apps/web/src/lib/bootError.ts
-@@ -2,5 +2,6 @@ import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
+@@ -1,8 +1,9 @@
+ import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
  
 +import { RELAY_NEW_ISSUE_URL, RELAY_RELEASES_URL } from "../legalLinks";
 +
@@ -5156,15 +5890,22 @@ index 8a56640..948cb2e 100644
 -const ISSUE_URL = "https://github.com/pingdotgg/t3code/issues/new";
 +const ISSUE_URL = RELAY_NEW_ISSUE_URL;
  const LAST_FAILURE_KEY = "t3code:boot-failed-at";
-@@ -356,3 +357,2 @@ export function showBootError(error: unknown) {
+ const REPEAT_FAILURE_MS = 5 * 60_000;
+ const MAX_CAUSES = 3;
+@@ -354,27 +355,16 @@ export function showBootError(error: unknown) {
+   );
+ 
    const issue = new URL(ISSUE_URL);
 -  issue.searchParams.set("template", "bug_report.yml");
    issue.searchParams.set("title", "T3 Code failed to start");
-@@ -363,3 +363,2 @@ export function showBootError(error: unknown) {
+   issue.searchParams.set("area", "apps/web");
+   issue.searchParams.set("version", `${environment.version} (${environment.channel})`);
+   issue.searchParams.set("environment", `${environment.surface}, ${environment.platform}`);
+   const link = (href: string, textContent: string) =>
      element("a", { href, textContent, target: "_blank", rel: "noreferrer" });
 -  const nightly = environment.channel === "nightly";
  
-@@ -367,12 +366,3 @@ export function showBootError(error: unknown) {
+   const more = element("details", { open: isRepeatFailure(Date.now()) }, [
      element("summary", { textContent: "More options if it keeps failing" }),
 -    ...(bridge
 -      ? [
@@ -5178,32 +5919,52 @@ index 8a56640..948cb2e 100644
 -      : []),
 +    ...(bridge ? [link(RELAY_RELEASES_URL, "Download and reinstall T3 Code")] : []),
      element("div", {}, [
+       element("p", {
+         textContent:
 diff --git a/apps/web/src/lib/clientErrorReporting.ts b/apps/web/src/lib/clientErrorReporting.ts
-index 35893a0..ec532ff 100644
+index 35893a0fc0..ec532ffd1c 100644
 --- a/apps/web/src/lib/clientErrorReporting.ts
 +++ b/apps/web/src/lib/clientErrorReporting.ts
-@@ -4,2 +4,3 @@ import { extractAppStackFrames, scrubErrorTag } from "@t3tools/shared/telemetryS
+@@ -2,6 +2,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+ import { type ClientErrorSource, sendingTelemetryTier } from "@t3tools/contracts/server";
+ import { extractAppStackFrames, scrubErrorTag } from "@t3tools/shared/telemetryScrub";
  
 +import { IS_RELAY_BUILD } from "~/branding";
  import { getClientTelemetryTier } from "~/cloud/publicConfig";
-@@ -30,3 +31,3 @@ export function describeClientError(error: unknown) {
+ import { appAtomRegistry } from "~/rpc/atomRegistry";
+ import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+@@ -28,7 +29,7 @@ export function describeClientError(error: unknown) {
+  * only when this device and that host are both at Full, so a Minimal host never receives it.
+  */
  export function reportClientError(source: ClientErrorSource, error: unknown): void {
 -  if (getClientTelemetryTier() !== "full") return;
 +  if (IS_RELAY_BUILD || getClientTelemetryTier() !== "full") return;
    const environmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+   const status = appAtomRegistry.get(primaryServerConfigAtom)?.observability.telemetry;
+   if (environmentId === null || status === undefined || sendingTelemetryTier(status) !== "full") {
 diff --git a/apps/web/src/lib/telemetryFleet.ts b/apps/web/src/lib/telemetryFleet.ts
-index bf11da7..0f57873 100644
+index bf11da7d7d..0f57873081 100644
 --- a/apps/web/src/lib/telemetryFleet.ts
 +++ b/apps/web/src/lib/telemetryFleet.ts
-@@ -10,2 +10,3 @@ import * as Atom from "effect/reactivity/Atom";
+@@ -8,6 +8,7 @@ import {
+ import * as Option from "effect/Option";
+ import * as Atom from "effect/reactivity/Atom";
  
 +import { IS_RELAY_BUILD } from "~/branding";
  import { setClientLabsReader, setClientTelemetryTier } from "~/cloud/publicConfig";
-@@ -27,2 +28,3 @@ import {
+ import {
+   getClientSettings,
+@@ -25,6 +26,7 @@ import { environmentSession } from "~/state/session";
+ import {
+   createTelemetryFleet,
    type LocalTelemetryChoice,
 +  type TelemetryFleet,
    type TelemetryHost,
-@@ -112,19 +114,35 @@ const applyDeviceTier = () => {
+   telemetryHostsAtom,
+   telemetryHostWriter,
+@@ -110,26 +112,46 @@ const applyDeviceTier = () => {
+   );
+ };
  
 -export const telemetryFleet = createTelemetryFleet({
 -  registry: appAtomRegistry,
@@ -5255,24 +6016,30 @@ index bf11da7..0f57873 100644
 +      },
 +    });
  
-@@ -132,2 +150,6 @@ export const telemetryFleet = createTelemetryFleet({
+ /** Keeps this device and its computers in step, and this device under a lock on its own computer. */
  export function startTelemetry(): () => void {
 +  if (IS_RELAY_BUILD) {
 +    setClientTelemetryTier("off");
 +    return () => {};
 +  }
    const stops = [
+     telemetryFleet.start(),
+     appAtomRegistry.subscribe(primaryLockStateAtom, applyDeviceTier, { immediate: true }),
 diff --git a/apps/web/src/onboarding/welcomePage.logic.ts b/apps/web/src/onboarding/welcomePage.logic.ts
-index ad34558..12e8c9f 100644
+index ad34558204..12e8c9fa07 100644
 --- a/apps/web/src/onboarding/welcomePage.logic.ts
 +++ b/apps/web/src/onboarding/welcomePage.logic.ts
-@@ -1,5 +1 @@
+@@ -1,7 +1,3 @@
 -import {
 -  managedCapabilityDenial,
 -  type ManagedPolicySummary,
 -} from "@t3tools/contracts/managedPolicy";
  import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-@@ -126,21 +122 @@ export function isBrokenVersion(provider: ServerProvider) {
+ import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+ import {
+@@ -124,23 +120,3 @@ export function groupWelcomeAgents(
+ export function isBrokenVersion(provider: ServerProvider) {
+   return provider.installed && provider.compatibilityAdvisory?.status === "broken";
  }
 -
 -/**
@@ -5295,10 +6062,12 @@ index ad34558..12e8c9f 100644
 -  );
 -}
 diff --git a/packages/shared/src/otelEnvironment.ts b/packages/shared/src/otelEnvironment.ts
-index 70ff633..3acf9ba 100644
+index 70ff633419..3acf9bab66 100644
 --- a/packages/shared/src/otelEnvironment.ts
 +++ b/packages/shared/src/otelEnvironment.ts
-@@ -17,2 +17,21 @@ import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "./observ
+@@ -15,6 +15,25 @@ import {
+ 
+ import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "./observability.ts";
  
 +/** Marker passed from the Relay desktop app to its bundled local servers. */
 +export const RELAY_RUNTIME_ENV = "T3CODE_RELAY";
@@ -5320,7 +6089,11 @@ index 70ff633..3acf9ba 100644
 +}
 +
  type OtlpSignalName = "TRACES" | "METRICS" | "LOGS";
-@@ -351,5 +370,6 @@ const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
+ 
+ export type OtelSignal = Data.TaggedEnum<{
+@@ -349,9 +368,10 @@ const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
+   });
+ 
  /**
 - * The tier a host runs at and what locks it. Precedence: managed policy, `DO_NOT_TRACK`,
 - * `T3CODE_TELEMETRY_ENABLED=false`, `T3CODE_TELEMETRY_TIER`, `T3CODE_TELEMETRY_ENABLED=true`,
@@ -5330,14 +6103,24 @@ index 70ff633..3acf9ba 100644
 + * `T3CODE_TELEMETRY_ENABLED=true`, CI detection, then the saved choice. An opt-out always wins
 + * over an opt-in.
   */
-@@ -361,2 +381,4 @@ export function resolveTelemetryStatus(input: {
+ export function resolveTelemetryStatus(input: {
+   readonly env: Readonly<Record<string, string | undefined>>;
+@@ -359,6 +379,8 @@ export function resolveTelemetryStatus(input: {
+   readonly configuredTier?: TelemetryTier | undefined;
+   /** Set when a managed policy denies telemetry; the organization's name, which can be empty. */
    readonly deniedByPolicy?: string | undefined;
 +  /** True when the current app is Relay; automatic T3 telemetry is always off then. */
 +  readonly relay?: boolean | undefined;
  }): ServerTelemetryStatus {
-@@ -378,2 +400,5 @@ export function resolveTelemetryStatus(input: {
+   const configuredTier = input.configuredTier ?? DEFAULT_TELEMETRY_TIER;
+   const read = (name: string) => input.env[name]?.trim().toLowerCase() ?? "";
+@@ -376,6 +398,9 @@ export function resolveTelemetryStatus(input: {
+   if (input.deniedByPolicy !== undefined) {
+     return locked("off", input.deniedByPolicy.trim(), "managed_policy");
    }
 +  if (input.relay === true || isRelayRuntimeEnvironment(input.env)) {
 +    return locked("off", "Relay");
 +  }
    if (T3CODE_TRUE.includes(read("DO_NOT_TRACK"))) return locked("off", "DO_NOT_TRACK");
+   const enabled = read("T3CODE_TELEMETRY_ENABLED");
+   if (T3CODE_FALSE.includes(enabled)) return locked("off", "T3CODE_TELEMETRY_ENABLED");

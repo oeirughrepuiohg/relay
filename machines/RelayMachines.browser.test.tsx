@@ -131,7 +131,7 @@ it("dismisses sidebar notifications, lets the user pick an investigation model, 
     expect(start).not.toHaveBeenCalled();
 
     // Pick a different model and override permissions before launching the investigation.
-    await page.getByRole("button", { name: "Investigation model" }).click();
+    await page.getByRole("button", { name: "Investigation model: Standard Model" }).click();
     await page.getByRole("option", { name: /Fast Model/ }).click();
     await permissions.click();
     await page.getByRole("option", { name: "Auto" }).click();
