@@ -105,27 +105,6 @@ index b4a624e3bb..1ada5c9de7 100644
        {projects.map((project) => {
          const own = projectMcpServerConfigs(settings, project.id);
          if (settings === null || Object.keys(own).length === 0) return null;
-diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index b6941e0612..8baec1424a 100644
---- a/apps/web/src/components/settings/settingsSearch.ts
-+++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -1394,6 +1394,16 @@ const SETTINGS_ROWS = [
-     title: msg("Scheduled tasks"),
-     to: "/settings/scheduled-tasks",
-   },
-+  {
-+    id: "computer-use",
-+    title: msg("Computer use"),
-+    to: "/settings/tools",
-+    scope: "environment",
-+    localEnvironmentOnly: true,
-+    desktopOnly: true,
-+    macOnly: true,
-+    searchTerms: [msg("mac apps control screen click type peekaboo full access ask first")],
-+  },
-   {
-     id: "mcp-servers",
-     title: msg("MCP servers"),
 diff --git a/apps/desktop/vite.config.ts b/apps/desktop/vite.config.ts
 index 86d333ff8bd0035540f734b60b3cc4791f765cbb..97aa50064183c05fd483302ddc7b80e0ab3ee121 100644
 --- a/apps/desktop/vite.config.ts

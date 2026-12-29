@@ -33,6 +33,7 @@ SETTINGS = "apps/web/src/components/settings"
 SIDEBAR = "apps/web/src/components/sidebar"
 MCP = "apps/web/src/components/mcp"
 CHAT = "apps/web/src/components/chat"
+ONBOARDING = "apps/web/src/components/onboarding"
 HUB = "apps/desktop/resources/relay-hub"
 COMPUTER_USE = "apps/desktop/resources/computer-use"
 
@@ -45,6 +46,9 @@ ADDED = {
     "machines/cloudAgentGateway.ts": METHODS,
     "machines/machineTray.ts": "apps/desktop/src/app",
     "machines/MachineConnections.tsx": SETTINGS,
+    "machines/MachinesPage.tsx": SETTINGS,
+    "machines/PairedClients.tsx": SETTINGS,
+    "machines/SharingSettings.tsx": SETTINGS,
     "machines/HubSettings.tsx": SETTINGS,
     "machines/themeSync.ts": SETTINGS,
     "machines/ThemeSyncRow.tsx": SETTINGS,
@@ -53,7 +57,18 @@ ADDED = {
     "machines/hubUpdate.ts": SIDEBAR,
     "machines/CloudAgents.tsx": MCP,
     "edits/EditCards.tsx": CHAT,
+    "settings/UpstreamOnly.tsx": SETTINGS,
+    "settings/relaySettingsSearch.ts": SETTINGS,
+    "settings/RelayAboutSections.tsx": SETTINGS,
+    "settings/RelayTelemetrySettings.tsx": SETTINGS,
+    "settings/GuestLinksInUse.tsx": SETTINGS,
+    "settings/DiagnosticsExport.tsx": SETTINGS,
+    "settings/diagnosticsReport.ts": SETTINGS,
+    "settings/FeedbackOffCard.tsx": CHAT,
+    "settings/RelayTelemetryNotice.tsx": ONBOARDING,
+    "settings/relayTelemetryFleet.ts": "apps/web/src/lib",
     "relayMac.ts": "apps/desktop/src/updates",
+    "relayChannel.ts": "apps/desktop/src/updates",
     "machines/service/pyproject.toml": HUB,
     "machines/service/LICENSE": HUB,
     "machines/service/README.md": HUB,

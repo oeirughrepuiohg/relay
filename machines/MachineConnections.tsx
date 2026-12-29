@@ -1848,9 +1848,10 @@ export function MachinesUnifiedView({
           })}
 
           <AccessClientsSettings
-            newestLink={newestLink}
+            environmentId={null}
+            newestLinkId={newestLink?.linkId ?? null}
             onOpenRequest={setApprovalId}
-            machineSharing={(id) => {
+            sharingOf={(id) => {
               const remote = environments.find((e) => e.environmentId === id)?.serverConfig
                 ?.directEndpoints;
               const endpointUrl = (remote?.find((e) => e.kind === "tailnet") ?? remote?.[0])
