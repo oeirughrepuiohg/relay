@@ -32,6 +32,7 @@ METHODS = "apps/desktop/src/ipc/methods"
 SETTINGS = "apps/web/src/components/settings"
 SIDEBAR = "apps/web/src/components/sidebar"
 MCP = "apps/web/src/components/mcp"
+CHAT = "apps/web/src/components/chat"
 HUB = "apps/desktop/resources/relay-hub"
 COMPUTER_USE = "apps/desktop/resources/computer-use"
 
@@ -51,6 +52,7 @@ ADDED = {
     "machines/machineAssociations.ts": SIDEBAR,
     "machines/hubUpdate.ts": SIDEBAR,
     "machines/CloudAgents.tsx": MCP,
+    "edits/EditCards.tsx": CHAT,
     "relayMac.ts": "apps/desktop/src/updates",
     "machines/service/pyproject.toml": HUB,
     "machines/service/LICENSE": HUB,
