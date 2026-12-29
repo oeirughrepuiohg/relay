@@ -1450,7 +1450,7 @@ index c020c18f9a..cd6f048e16 100644
        control={
          <div className="flex gap-2">
 diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
-index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..2747014a92bebadd2ed1454e18412be6402f9c8f 100644
+index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a621e5ed321 100644
 --- a/apps/web/src/components/settings/ConnectionsSettings.tsx
 +++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
 @@ -157,6 +157,15 @@ import {
@@ -1530,33 +1530,61 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..2747014a92bebadd2ed1454e18412be6
                      <EnvironmentIconMenu
                        environmentId={accessEnvironmentId}
                        serverConfig={accessServerConfig}
-@@ -1248,6 +1268,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1242,12 +1262,17 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+             }
+           >
+             {accessServerConfig?.managedPolicy ? (
+-              <div className="px-3 py-2 sm:px-4">
++              <div key="policy" className="px-3 py-2 sm:px-4">
+                 <ManagedByOrganization policy={accessServerConfig.managedPolicy} />
+               </div>
              ) : null}
              {canManageLocalBackend ? (
                <SettingsRow
-+                key="version"
++                key={
++                  primaryVersionMismatch || primaryServerUpdateState.status !== "idle"
++                    ? "update"
++                    : "version"
++                }
                  title={gt`Version`}
                  description={
                    primaryServerUpdateState.status !== "idle" ? (
-@@ -1305,7 +1326,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
-             ) : canManageLocalBackend ? (
-               renderDisabledNetworkAccessRow()
+@@ -1296,16 +1321,20 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+               />
+             ) : null}
+             {canManageLocalBackend && desktopBridge ? (
+-              <>
++              <Fragment key="network">
+                 {renderNetworkAccessRow()}
+                 {renderEndpointRows()}
++              </Fragment>
++            ) : canManageLocalBackend ? (
++              <Fragment key="network">{renderDisabledNetworkAccessRow()}</Fragment>
++            ) : null}
++            {canManageLocalBackend && desktopBridge ? (
++              <>
+                 {renderTailscaleRow()}
+                 {renderWslRow()}
+               </>
+-            ) : canManageLocalBackend ? (
+-              renderDisabledNetworkAccessRow()
              ) : null}
 -            {canReadRelay || canManageRelay ? (
 +            {!IS_RELAY_BUILD && (canReadRelay || canManageRelay) ? (
                <CloudLinkRow
                  environmentId={accessEnvironmentId}
                  canReadRelay={canReadRelay}
-@@ -1323,7 +1344,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1323,7 +1352,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
              {isPrimaryAccess && accessEnvironment ? (
                <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
              ) : null}
 -            {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
-+            {!IS_RELAY_BUILD && accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
++            {!IS_RELAY_BUILD &&
++            accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
                <SettingsRow
                  title={searchableSetting("preview-tunnel").title}
                  description={gt`Lets other devices open this machine's local servers: browser tabs loaded on the device, Open on this device, and port forwarding. Off: browser tabs stream from this machine.`}
-@@ -1355,7 +1376,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1355,7 +1385,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                  />
                </details>
              ) : null}
@@ -1565,7 +1593,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..2747014a92bebadd2ed1454e18412be6
  
            <AlertDialog
              open={pendingDesktopServerExposureMode !== null && canManageLocalBackend}
-@@ -1374,7 +1395,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1374,7 +1404,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                  <AlertDialogDescription>
                    {pendingDesktopServerExposureMode === "network-accessible"
                      ? gt`Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.`
@@ -1574,7 +1602,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..2747014a92bebadd2ed1454e18412be6
                  </AlertDialogDescription>
                </AlertDialogHeader>
                <AlertDialogFooter>
-@@ -1638,6 +1659,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1638,6 +1668,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
              </DialogPopup>
            </Dialog>
          </>
@@ -1585,7 +1613,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..2747014a92bebadd2ed1454e18412be6
        ) : (
          <SettingsSection {...searchableSetting("connections-environment")}>
            <SettingsRow
-@@ -1652,14 +1677,35 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1652,14 +1686,35 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
    if (showsAccess) return primarySettings;
  
    return (
@@ -1624,33 +1652,45 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..2747014a92bebadd2ed1454e18412be6
          title={gt`Environments`}
          titleAction={
            roomForMap ? (
-@@ -1680,13 +1726,15 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1680,28 +1735,28 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
              </ToggleGroup>
            ) : null
          }
 -        headerAction={
 -          <div className="flex items-center gap-1">
 -            {savedServerUpdateTargets.length > 0 ? (
-+        serverUpdatesAction={
-+            savedServerUpdateTargets.length > 0 ? (
-               <ServerUpdatesAction targets={savedServerUpdateTargets} variant="ghost-muted" />
+-              <ServerUpdatesAction targets={savedServerUpdateTargets} variant="ghost-muted" />
 -            ) : null}
 -            {/* Actions on several machines at once, such as linking several, go here. */}
-+            ) : null
-+        }
-+        renderAddMachineDialog={(slots) => (
-+            // Actions on several machines at once, such as linking several, go here.
-             <AddEnvironmentDialog
-+              {...slots}
-               key={addPrefill?.environmentId ?? "any"}
-               open={addBackendDialogOpen || addPrefill !== null}
-               prefill={addPrefill}
-@@ -1696,12 +1744,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
-               onOpenChange={handleAddBackendDialogOpenChange}
-               onErrorChange={setSavedBackendError}
-             />
+-            <AddEnvironmentDialog
+-              key={addPrefill?.environmentId ?? "any"}
+-              open={addBackendDialogOpen || addPrefill !== null}
+-              prefill={addPrefill}
+-              routeTarget={routeTarget}
+-              error={savedBackendError}
+-              savedEnvironments={savedEnvironments}
+-              onOpenChange={handleAddBackendDialogOpenChange}
+-              onErrorChange={setSavedBackendError}
+-            />
 -          </div>
--        }
++        serverUpdatesAction={
++          savedServerUpdateTargets.length > 0 ? (
++            <ServerUpdatesAction targets={savedServerUpdateTargets} variant="ghost-muted" />
++          ) : null
+         }
++        renderAddMachineDialog={(slots) => (
++          // Actions on several machines at once, such as linking several, go here.
++          <AddEnvironmentDialog
++            {...slots}
++            key={addPrefill?.environmentId ?? "any"}
++            open={addBackendDialogOpen || addPrefill !== null}
++            prefill={addPrefill}
++            routeTarget={routeTarget}
++            error={savedBackendError}
++            savedEnvironments={savedEnvironments}
++            onOpenChange={handleAddBackendDialogOpenChange}
++            onErrorChange={setSavedBackendError}
++          />
 +        )}
        >
          {environmentsView === "map" ? (
@@ -1659,7 +1699,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..2747014a92bebadd2ed1454e18412be6
              onAddEnvironment={openAddEnvironment}
              renderSavedEnvironment={(environment) =>
                listedEnvironments.some(
-@@ -1763,7 +1809,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1763,7 +1818,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
              />
            </>
          )}
@@ -1668,18 +1708,35 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..2747014a92bebadd2ed1454e18412be6
        {hasCloudPublicConfig() ? (
          <RemoveT3ConnectEnvironmentDialog
            environmentLabel={pendingT3ConnectRemoval?.label ?? null}
-@@ -1776,6 +1822,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1776,18 +1831,20 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
            }}
          />
        ) : null}
+-      {environmentsView === "list"
+-        ? peerLinkHosts.map((environment, index) => (
+-            <LinkedEnvironmentsSettings
+-              key={environment.environmentId}
+-              environmentId={environment.environmentId}
+-              environmentLabel={peerLinkHosts.length > 1 ? environment.label : null}
+-              isSearchTarget={index === 0}
+-            />
+-          ))
+-        : null}
+-      <LoadBalancingSettings environments={loadBalancingEnvironments} />
+-      <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
 +      <UpstreamOnly>
-       {environmentsView === "list"
-         ? peerLinkHosts.map((environment, index) => (
-             <LinkedEnvironmentsSettings
-@@ -1788,6 +1835,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
-         : null}
-       <LoadBalancingSettings environments={loadBalancingEnvironments} />
-       <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
++        {environmentsView === "list"
++          ? peerLinkHosts.map((environment, index) => (
++              <LinkedEnvironmentsSettings
++                key={environment.environmentId}
++                environmentId={environment.environmentId}
++                environmentLabel={peerLinkHosts.length > 1 ? environment.label : null}
++                isSearchTarget={index === 0}
++              />
++            ))
++          : null}
++        <LoadBalancingSettings environments={loadBalancingEnvironments} />
++        <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
 +      </UpstreamOnly>
      </SettingsPageContainer>
    );

@@ -127,6 +127,14 @@ const LOCAL_SERVER_HASH_TARGETS = new Set([
   "background",
 ]);
 
+/** The ones of those behind this device's Advanced line. */
+const LOCAL_ADVANCED_HASH_TARGETS = new Set([
+  "keep-running-in-tray",
+  "tailscale-https",
+  "wsl-backend",
+  "mcp-url",
+  "background",
+]);
 const CLIENT_HASH_TARGETS = new Set([
   ALL_CLIENTS_SECTION_ID,
   "authorized-clients",
@@ -144,6 +152,7 @@ const VISIBLE_HASH_TARGETS = new Set([
 
 /** The part of the page a link to one of its settings has to open. */
 function sectionOfHashTarget(target: string) {
+  if (LOCAL_ADVANCED_HASH_TARGETS.has(target)) return "primary-advanced";
   if (VISIBLE_HASH_TARGETS.has(target) || LOCAL_SERVER_HASH_TARGETS.has(target)) return null;
   return CLIENT_HASH_TARGETS.has(target) ? "clients" : "routing";
 }
@@ -154,10 +163,13 @@ function PageFold({
   summary,
   open,
   onOpenChange,
+  inMachine = false,
   children,
 }: {
   readonly title: string;
   readonly summary: string;
+  /** Inside one machine, and quieter, so it doesn't read as a part of the page. */
+  readonly inMachine?: boolean;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly children: ReactNode;
@@ -165,7 +177,14 @@ function PageFold({
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
       <CollapsibleTrigger className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4">
-        <span className="shrink-0 text-sm font-medium">{title}</span>
+        <span
+          className={cn(
+            "shrink-0 font-medium",
+            inMachine ? "text-xs text-muted-foreground" : "text-sm",
+          )}
+        >
+          {title}
+        </span>
         <span className="min-w-0 grow truncate text-xs text-muted-foreground">{summary}</span>
         <ChevronRightIcon
           aria-hidden
@@ -596,7 +615,7 @@ function AgentLinksCountLabel({ environmentId }: { readonly environmentId: Envir
   const m = useMessages();
   const links = useEnvironmentQuery(peerLinkEnvironment.list({ environmentId, input: {} }), m);
   const count = links.data?.links.length;
-  return <>{count !== undefined ? gt`Agent links (${{ count }})` : gt`Agent links`}</>;
+  return <>{count !== undefined ? gt`Agent access (${{ count }})` : gt`Agent access`}</>;
 }
 
 function DiscoveredTailscaleSection({
@@ -964,7 +983,7 @@ function PairDeviceControl({
                       onOpenLocalServerSettings();
                     }}
                   >
-                    <T>Open Server &amp; Routes</T>
+                    <T>Open connection settings</T>
                   </Button>
                 </div>
               ) : (
@@ -1023,6 +1042,7 @@ function RemoteMachineRow({
   const [tab, setTab] = useState<"routes" | "links">("routes");
   const [renameOpen, setRenameOpen] = useState(false);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
@@ -1164,7 +1184,7 @@ function RemoteMachineRow({
               )}
               onClick={() => setTab("routes")}
             >
-              <T>Server &amp; Routes</T>
+              <T>Connection</T>
             </button>
             {isPeerLinkHost ? (
               <button
@@ -1186,7 +1206,6 @@ function RemoteMachineRow({
           <div className="space-y-3 px-3 py-3 sm:px-4">
             {tab === "routes" || !isPeerLinkHost ? (
               <>
-                <MachineTelemetrySubtext machine={machine} />
                 {diagnosis ? (
                   <ConnectionDiagnosisPanel
                     diagnosis={diagnosis}
@@ -1240,20 +1259,11 @@ function RemoteMachineRow({
                   </div>
                 ) : null}
 
-                <EnvironmentRoutesList
-                  environment={environment}
-                  onAddRoute={() => onAddRoute(environment)}
-                />
-
-                {monitoringMatch}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5 text-xs text-muted-foreground">
-                  <span>
-                    {transportLabel}
-                    {environment.serverConfig?.environment.serverVersion
-                      ? ` · v${environment.serverConfig.environment.serverVersion}`
-                      : ""}
-                    {environment.pinned ? ` · ${gt`Pinned`}` : ""}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <div className="space-y-1">
+                    <p>{transportLabel}</p>
+                    <MachineTelemetrySubtext machine={machine} />
+                  </div>
                   <div className="flex flex-wrap items-center gap-1">
                     <Button size="xs" variant="ghost-muted" onClick={() => setRenameOpen(true)}>
                       <PencilIcon className="size-3" />
@@ -1314,6 +1324,30 @@ function RemoteMachineRow({
               <MachineAgentLinksTab environment={environment} />
             )}
           </div>
+          {tab === "routes" || !isPeerLinkHost ? (
+            <div className="border-t border-border/50">
+              <PageFold
+                title={gt`Advanced`}
+                inMachine
+                summary={gt`Routes and version`}
+                open={advancedOpen}
+                onOpenChange={setAdvancedOpen}
+              >
+                <div className="px-3 pb-2 sm:px-4">
+                  <EnvironmentRoutesList
+                    environment={environment}
+                    onAddRoute={() => onAddRoute(environment)}
+                  />
+                </div>
+                {monitoringMatch}
+                {environment.serverConfig?.environment.serverVersion ? (
+                  <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+                    {gt`Version ${{ version: environment.serverConfig.environment.serverVersion }}`}
+                  </p>
+                ) : null}
+              </PageFold>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -1343,6 +1377,7 @@ export type MachinesUnifiedViewProps = {
   }) => ReactNode;
   readonly topologyView: ReactNode;
   readonly localServerContent: ReactNode;
+  readonly localServerAdvanced: ReactNode;
   readonly localServerTitleAction?: ReactNode;
   readonly isPrimaryReachableRemotely: boolean;
   readonly localSharing: Omit<PairingLinkSharing, "credentials" | "newestLinkId">;
@@ -1366,6 +1401,7 @@ export function MachinesUnifiedView({
   renderAddMachineDialog,
   topologyView,
   localServerContent,
+  localServerAdvanced,
   localServerTitleAction,
   isPrimaryReachableRemotely,
   localSharing,
@@ -1479,8 +1515,8 @@ export function MachinesUnifiedView({
     </select>
   );
   const monitoringMatch = (device: Machine, choice: string) => (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 py-2.5 text-xs">
-      <span>{gt`Monitoring match · ${{ name: device.name }}`}</span>
+    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs sm:px-4">
+      <span>{gt`Health readings come from ${{ name: device.name }}`}</span>
       {matchPicker(device, choice)}
     </div>
   );
@@ -1603,7 +1639,9 @@ export function MachinesUnifiedView({
             {device.description ? <p className="pb-2">{device.description}</p> : null}
             <MachineTelemetrySubtext machine={device} />
             <div className="flex flex-wrap items-center justify-between gap-2 py-1">
-              <span>{gt`Environment match · ${{ name: device.name }}`}</span>
+              <span>
+                <T>Same computer as</T>
+              </span>
               {matchPicker(device, choice, false)}
             </div>
           </div>
@@ -1799,7 +1837,7 @@ export function MachinesUnifiedView({
                       )}
                       onClick={() => setPrimaryTab("server")}
                     >
-                      <T>Server &amp; Routes</T>
+                      <T>Connection</T>
                     </button>
                     {primaryIsPeerHost && primaryEnvironment ? (
                       <button
@@ -1819,17 +1857,24 @@ export function MachinesUnifiedView({
                   </div>
                   {primaryTab === "server" || !primaryIsPeerHost ? (
                     <div className="divide-y divide-border/50">
-                      {primaryMachine ? (
-                        <div className="px-3 py-2.5 sm:px-4">
-                          <MachineTelemetrySubtext machine={primaryMachine} />
-                        </div>
-                      ) : null}
                       {localServerContent}
-                      {primaryMachine && primaryId ? (
-                        <div className="px-3 sm:px-4">
-                          {monitoringMatch(primaryMachine, primaryId)}
-                        </div>
-                      ) : null}
+                      <PageFold
+                        title={gt`Advanced`}
+                        inMachine
+                        summary={gt`Addresses, version and permissions`}
+                        open={openSections.has("primary-advanced")}
+                        onOpenChange={(open) => setSectionOpen("primary-advanced", open)}
+                      >
+                        {localServerAdvanced}
+                        {primaryMachine && primaryId ? (
+                          <>
+                            <div className="px-3 py-2.5 sm:px-4">
+                              <MachineTelemetrySubtext machine={primaryMachine} />
+                            </div>
+                            {monitoringMatch(primaryMachine, primaryId)}
+                          </>
+                        ) : null}
+                      </PageFold>
                     </div>
                   ) : primaryEnvironment ? (
                     <div className="px-3 py-3 sm:px-4">

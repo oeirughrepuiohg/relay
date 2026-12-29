@@ -32,6 +32,7 @@ type PageProps = Omit<
   | "primaryEnvironment"
   | "topologyView"
   | "localServerContent"
+  | "localServerAdvanced"
   | "localServerTitleAction"
   | "initialHashTarget"
   | "routingAndSharing"
@@ -48,8 +49,7 @@ export const MACHINES_SEARCH_FALLBACKS = {
   "create-pairing-link": "remote-environments",
 };
 
-const useHashTarget = () =>
-  useLocation({ select: (location) => location.hash.replace(/^#/, "") });
+const useHashTarget = () => useLocation({ select: (location) => location.hash.replace(/^#/, "") });
 
 /** The list is the page's main view. A link to a setting opens it, because the map has none. */
 export function usePickedMachinesView() {
@@ -74,20 +74,20 @@ export function MachinesPage({
   return <MachinesPageContext value={page}>{localServer}</MachinesPageContext>;
 }
 
+/** Keys of the rows upstream passes in, as `Children.toArray` reports them. */
+const LOCAL_ROWS_IN_VIEW = new Set([".$policy", ".$update", ".$network"]);
+
 /** This device's section, in the place and with the props of upstream's own. */
-export function LocalServerSection({
-  headerAction,
-  children,
-}: Partial<SectionProps>) {
+export function LocalServerSection({ headerAction, children }: Partial<SectionProps>) {
   const page = use(MachinesPageContext);
   const hashTarget = useHashTarget();
   const primary = usePrimaryEnvironment();
   if (page === null) return null;
   const { loadBalancingEnvironments, children: topology, ...view } = page;
-  // Upstream shows the version first. Here it follows the ways to connect, before Permissions.
+  // The rows people come for stay in view, an available update included. The rest is Advanced.
   const rows = Children.toArray(children);
-  const version = rows.filter((row) => isValidElement(row) && row.key === ".$version");
-  const others = rows.filter((row) => !version.includes(row));
+  const inView = (row: (typeof rows)[number]) =>
+    isValidElement(row) && LOCAL_ROWS_IN_VIEW.has(String(row.key));
   return (
     <>
       <MachinesUnifiedView
@@ -97,13 +97,16 @@ export function LocalServerSection({
         localServerContent={
           <>
             {window.desktopBridge ? <LocalEnvironmentSetting /> : null}
-            {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
-            {others.slice(0, -1)}
+            {rows.filter(inView)}
             {primary ? (
               <CloudAgentsRow onConnect={() => openUseInAnotherApp(primary.environmentId)} />
             ) : null}
-            {version}
-            {others.slice(-1)}
+          </>
+        }
+        localServerAdvanced={
+          <>
+            {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
+            {rows.filter((row) => !inView(row))}
           </>
         }
         localServerTitleAction={headerAction}

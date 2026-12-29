@@ -427,7 +427,7 @@ index 58ed0f9207..265c08e207 100644
              resolve,
            );
 diff --git a/apps/web/src/components/settings/AuthorizedClientsSettings.tsx b/apps/web/src/components/settings/AuthorizedClientsSettings.tsx
-index 39cf23271a30b727f3a5c56f0541bc4703298ea9..cd826e05e6f713f90a74e523761339d5daa2755a 100644
+index 39cf23271a30b727f3a5c56f0541bc4703298ea9..6ae179780461c56bf544eff748d948016edad53d 100644
 --- a/apps/web/src/components/settings/AuthorizedClientsSettings.tsx
 +++ b/apps/web/src/components/settings/AuthorizedClientsSettings.tsx
 @@ -68,6 +68,7 @@ import { ManagedControl } from "../ManagedPolicy";
@@ -447,8 +447,8 @@ index 39cf23271a30b727f3a5c56f0541bc4703298ea9..cd826e05e6f713f90a74e523761339d5
 +                // Relay has no Sharing & access page. The switch is on the Machines page.
 +                <T>
 +                  Network access is off, so this link has no QR code. To pair over your local
-+                  network, turn on Network access in Server &amp; Routes. After Relay restarts,
-+                  create a new link.
++                  network, turn on Network access under this device. After Relay restarts, create a
++                  new link.
 +                </T>
 +              ) : canEnableNetworkAccess ? (
                  <T>
