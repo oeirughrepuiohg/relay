@@ -12,6 +12,7 @@ import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
 import { useAtomValue } from "@effect/atom-react";
 import { delegatableScopes } from "@t3tools/client-runtime/environment-access";
 import { linkBatchFailureLabel, linkWithMintedCode } from "@t3tools/client-runtime/link-batch";
+import { peerLinkStatusText } from "@t3tools/client-runtime/link-form";
 import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope, type AuthPairingCredentialResult } from "@t3tools/contracts/auth";
@@ -104,7 +105,6 @@ import { HubSettingsSection } from "./HubSettings";
 import { useEnvironmentTransportLabel } from "./EnvironmentRow";
 import {
   LinkEnvironmentDialog,
-  peerLinkStatusText,
   useForgetPeerLink,
 } from "./LinkedEnvironmentsSettings";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
@@ -556,7 +556,7 @@ function CompactAgentLinkRow({
   const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
-  const status = peerLinkStatusText(health, gt);
+  const status = peerLinkStatusText(health, m);
   const updateLink = useUpdatePeerLink(environmentId, link);
 
   return (

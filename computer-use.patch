@@ -1,5 +1,5 @@
 diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopApp.ts
-index e903951228b150b99a1dfb38a60dd7838c51e84b..805502f52ccfc3b977c53a062c6303720e58c994 100644
+index 5986d9446e2d8bc2fdd471a26a4fed0b715ad227..7ed2e7c7e7f0efb4038d2834ac9e8ba95d7fa6af 100644
 --- a/apps/desktop/src/app/DesktopApp.ts
 +++ b/apps/desktop/src/app/DesktopApp.ts
 @@ -16,6 +16,7 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
@@ -10,7 +10,7 @@ index e903951228b150b99a1dfb38a60dd7838c51e84b..805502f52ccfc3b977c53a062c630372
  import * as DesktopAppActivation from "./DesktopAppActivation.ts";
  import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
  import * as DesktopClerk from "./DesktopClerk.ts";
-@@ -481,6 +482,7 @@ const startup = Effect.gen(function* () {
+@@ -483,6 +484,7 @@ const startup = Effect.gen(function* () {
    // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.
    yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
    const backendPool = yield* DesktopBackendPool.DesktopBackendPool;
@@ -19,10 +19,10 @@ index e903951228b150b99a1dfb38a60dd7838c51e84b..805502f52ccfc3b977c53a062c630372
      Effect.runPromise(
        Effect.gen(function* () {
 diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-index 121dc6de42..fc1659afeb 100644
+index dccade6891a0bfb3db6f1321b633da59536a4cb0..85d0c3ee22b959a13a8431b731be63b9c36ca68a 100644
 --- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
 +++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-@@ -13,6 +13,7 @@ import { installNotificationBadge } from "./methods/notificationBadge.ts";
+@@ -15,6 +15,7 @@ import * as DesktopThreadNotifications from "../app/DesktopThreadNotifications.t
  import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
  import {
    relayCloudAgents,
@@ -30,7 +30,7 @@ index 121dc6de42..fc1659afeb 100644
    relayHubConnect,
    relayHubControlLocal,
    relayHubDisconnect,
-@@ -153,6 +154,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+@@ -159,6 +160,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
    yield* ipc.handle(setClientSettings);
    yield* ipc.handle(relayMachines);
    yield* ipc.handle(relayCloudAgents);
@@ -39,7 +39,7 @@ index 121dc6de42..fc1659afeb 100644
    yield* ipc.handle(relayThemePush);
    yield* ipc.handle(relayHubStatus);
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index 48ad880cc5..baca602884 100644
+index 93263f31693ffe6e80467b059622f9b42367471f..d0c2784ee295f1de4282e001f87c8dbd03abef53 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
 @@ -121,6 +121,7 @@ contextBridge.exposeInMainWorld("relayMachines", {

@@ -20,6 +20,9 @@ for directory in ("apps/server/src/config.ts", "apps/web/src", "apps/desktop/src
                   # The rest of packages/ keeps upstream's name. keep_translations covers any message branded here.
                   "packages/client-runtime/src/contractLabels.ts", "packages/contracts/src/managedPolicy.ts",
                   "packages/client-runtime/src/state/projectRemoval.ts",
+                  "packages/client-runtime/src/environmentIdentity.ts",
+                  "packages/client-runtime/src/settingsSaveQueue.ts",
+                  "packages/client-runtime/src/updateServers.ts",
                   # These expect the messages above.
                   "apps/server/src/cli/update.test.ts", "apps/server/src/cloud/selfUpdate.test.ts"):
     base = Path(directory)
@@ -84,6 +87,13 @@ for needle in (
 ):
     if needle not in build_script:
         raise SystemExit(f"Missing Relay packaging branding: {needle}")
+# macOS 26 and newer use this compiled catalog instead of the .icns made from Relay's PNGs, and it holds T3's icon.
+build_script, removed = re.subn(
+    r'\n      // Without an asset catalog,[^\n]*\n      extraResources: \[\n.*?\n      \],|\n        CFBundleIconName: "app-icon",',
+    "", build_script, flags=re.S)
+if removed != 2 or "Assets.car" in build_script or "CFBundleIconName" in build_script:
+    raise SystemExit("Failed to drop T3's macOS icon catalog")
+Path("scripts/build-desktop-artifact.ts").write_text(build_script)
 word = Path("apps/web/src/components/t3WordmarkPath.ts")
 word.write_text(word.read_text().split("export const T3_WORDMARK_PATH =")[0] +
     f'export const T3_WORDMARK_PATH = "{RELAY_WORDMARK_PATH}";\n')

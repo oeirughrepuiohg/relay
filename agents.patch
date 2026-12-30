@@ -33,7 +33,7 @@ index 1effeb8b45..2e90a9fa87 100644
 +  ).toBe(senderThread);
 +});
 diff --git a/apps/server/src/mcp/McpInvocationContext.ts b/apps/server/src/mcp/McpInvocationContext.ts
-index 5f1d49f2f0..93cee302a3 100644
+index 07e9c713d293cbaf29c368c52bb232e8fe6c5c63..7f000465527dba5fd82188636458cbb06dd776af 100644
 --- a/apps/server/src/mcp/McpInvocationContext.ts
 +++ b/apps/server/src/mcp/McpInvocationContext.ts
 @@ -1,8 +1,9 @@
@@ -49,7 +49,7 @@ index 5f1d49f2f0..93cee302a3 100644
  } from "@t3tools/contracts/orchestrationV2";
  import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
  import {
-@@ -193,6 +194,15 @@ export const callerThread = (
+@@ -195,6 +196,15 @@ export const callerThread = (
  ): OrchestrationV2ThreadReference | undefined =>
    scope.thread === undefined ? scope.client?.senderThread : { threadId: scope.thread.threadId };
  
@@ -66,7 +66,7 @@ index 5f1d49f2f0..93cee302a3 100644
   * T3 Code renders `t3-thread://` links as thread chips. Other MCP clients cannot open them, so
   * they get the hosted link Copy thread copies, which opens the thread in either app or a browser.
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.ts b/apps/server/src/mcp/OrchestratorMcpService.ts
-index 4ded8b9517ea6b0452f2217d82612990e26828dc..5bef5e7e5de50323be119e0e3959350d80d59af3 100644
+index 30db3f9d07d89de6a2fd38d572e3c192d20dfdc5..2c506bb3df89783118d0b72d4d3ca31dd57edaab 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.ts
 @@ -177,6 +177,7 @@ import {
@@ -75,9 +75,9 @@ index 4ded8b9517ea6b0452f2217d82612990e26828dc..5bef5e7e5de50323be119e0e3959350d
    threadLinkFor,
 +  outsideSender,
  } from "./McpInvocationContext.ts";
+ import * as ToolFailures from "./ToolFailures.ts";
  import * as SpawnGroup from "./spawnGroup.ts";
- import * as Metrics from "../observability/Metrics.ts";
-@@ -4780,6 +4781,7 @@ const make = Effect.gen(function* () {
+@@ -4787,6 +4788,7 @@ const make = Effect.gen(function* () {
          requestKey: key,
          operation: "thread-send",
        });
@@ -85,7 +85,7 @@ index 4ded8b9517ea6b0452f2217d82612990e26828dc..5bef5e7e5de50323be119e0e3959350d
        const result = yield* threadManagement
          .sendToThread({
            projectId: target.thread.projectId,
-@@ -4790,10 +4792,8 @@ const make = Effect.gen(function* () {
+@@ -4797,10 +4799,8 @@ const make = Effect.gen(function* () {
            }),
            threadId: input.threadId,
            ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
@@ -124,10 +124,10 @@ index 062ed7eb9f..95e140f491 100644
                attachments,
                mode: "auto",
 diff --git a/apps/server/src/mcp/toolkits/project/handlers.ts b/apps/server/src/mcp/toolkits/project/handlers.ts
-index 80cae1797fa507593c36a98499e879516e9a0a21..28e7fa6aef3cb888353947f4a873eac22681fa4f 100644
+index 4181c1b636868c4296e55fbe937313863230fe31..956aec0e534103d60e64918f9045d5e25c3edabc 100644
 --- a/apps/server/src/mcp/toolkits/project/handlers.ts
 +++ b/apps/server/src/mcp/toolkits/project/handlers.ts
-@@ -599,6 +599,7 @@ const launchesThread = McpToolAccess.startsThreads(
+@@ -625,6 +625,7 @@ const launchesThread = McpToolAccess.startsThreads(
          });
        }
        const launchedFrom = McpInvocationContext.callerThread(scope);
@@ -135,7 +135,7 @@ index 80cae1797fa507593c36a98499e879516e9a0a21..28e7fa6aef3cb888353947f4a873eac2
        const launch = ThreadMessageIntake.launchThread({
          commandId,
          threadId,
-@@ -620,10 +621,8 @@ const launchesThread = McpToolAccess.startsThreads(
+@@ -646,10 +647,8 @@ const launchesThread = McpToolAccess.startsThreads(
                initialMessage: {
                  messageId,
                  ...(caller === undefined ? {} : { senderThreadId: caller.id }),
@@ -171,7 +171,7 @@ index a3821de230..8254a1e43d 100644
    );
  }
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 59449a21d96993f3fbcd49425d1d801c39609974..218e655872ce05571853e49d69f4929fc1a1b8ef 100644
+index f25159cf0f55549b686e0a2f4ec2e6c94b4b7a3e..fcc99d2355810289747ecd56596a63d8d8d4c088 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
 @@ -79,6 +79,7 @@ import {
@@ -182,7 +182,7 @@ index 59449a21d96993f3fbcd49425d1d801c39609974..218e655872ce05571853e49d69f4929f
  } from "@t3tools/contracts/orchestrationV2";
  import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
  import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-@@ -17943,7 +17944,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -17978,7 +17979,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        }
        if (targetRunId === undefined) return undefined;
        const stoppedBy =
@@ -362,7 +362,7 @@ index 5221f921f6..14b365ed0f 100644
    ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
      expect(withMessageSenderNote(message, text)).toBe(expected);
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index 704b311e77..bd9c7954b7 100644
+index e64ab0c17681b76331f2ff531964d159ac3c2c62..03e36c134d199cb2a4c3d1bee69cf125997e3c10 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
 @@ -170,6 +170,23 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
@@ -389,7 +389,7 @@ index 704b311e77..bd9c7954b7 100644
  /**
   * A thread that something came from or is about. `environmentId` is absent for a thread in this
   * environment. `title` is its title then, for a client that cannot read the thread itself.
-@@ -805,7 +822,7 @@ export function withMessageSenderNote(
+@@ -807,7 +824,7 @@ export function withMessageSenderNote(
  ): string {
    const agent = message.createdBy === "agent";
    const note =

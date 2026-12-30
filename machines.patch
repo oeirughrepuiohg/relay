@@ -1,10 +1,10 @@
 diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-index 8f8789897a..0e03e93d05 100644
+index 795b429c35d93eafb06f94e694443d19d6784ae1..e5cdcdf397a7a5431f6888546ea71c6580c474a5 100644
 --- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
 +++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-@@ -11,6 +11,20 @@ import {
- import * as DesktopIpc from "./DesktopIpc.ts";
- import { installNotificationBadge } from "./methods/notificationBadge.ts";
+@@ -13,6 +13,20 @@ import { installNotificationBadge } from "./methods/notificationBadge.ts";
+ import * as ThreadNotificationsIpc from "./methods/threadNotifications.ts";
+ import * as DesktopThreadNotifications from "../app/DesktopThreadNotifications.ts";
  import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 +import {
 +  relayHubConnect,
@@ -23,7 +23,7 @@ index 8f8789897a..0e03e93d05 100644
  import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
  import {
    getHostEnvironmentId,
-@@ -136,6 +150,18 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+@@ -142,6 +156,18 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
    yield* ipc.handle(restartAudioService);
    yield* ipc.handle(getClientSettings);
    yield* ipc.handle(setClientSettings);
@@ -43,7 +43,7 @@ index 8f8789897a..0e03e93d05 100644
    yield* ipc.handle(getSnapShotState);
    yield* ipc.handle(setupSnapShot);
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index e70e31cd7d..62e3a63d76 100644
+index ccc321fdda341cba9585ec5456cfd795dfe6c74e..f7449e1b9bcf3acf047c484fd24175e68cc5d294 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
 @@ -108,6 +108,21 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
@@ -250,10 +250,10 @@ index fe550f663e..07b35daddf 100644
                            <MiddleTruncate value={row.label} />
                          </span>
 diff --git a/apps/web/src/components/sidebar/updateEverything.logic.ts b/apps/web/src/components/sidebar/updateEverything.logic.ts
-index f9acdb94e7..87bdfd243f 100644
+index eec426cee7ada5f361e536394dd092976c157e9c..2818f8645bf2c62d4350ebf8f985e007cf46cd30 100644
 --- a/apps/web/src/components/sidebar/updateEverything.logic.ts
 +++ b/apps/web/src/components/sidebar/updateEverything.logic.ts
-@@ -816,12 +816,18 @@ export function collectUpdateEverythingResult(
+@@ -746,12 +746,18 @@ export function collectUpdateEverythingResult(
        readonly outcome: ServerUpdateOutcome;
      }>;
      readonly providers: ReadonlyArray<ProviderUpdateRunOutcome>;
@@ -273,7 +273,7 @@ index f9acdb94e7..87bdfd243f 100644
      updatedProviders: countUpdatedProviders(input.providers),
      restarting: [],
      failures: [
-@@ -829,6 +835,7 @@ export function collectUpdateEverythingResult(
+@@ -759,6 +765,7 @@ export function collectUpdateEverythingResult(
        ...input.servers.flatMap(({ label, outcome }) =>
          outcome.status === "failed" ? [`${label}: ${outcome.message}`] : [],
        ),
@@ -281,7 +281,7 @@ index f9acdb94e7..87bdfd243f 100644
        ...input.providers.flatMap((outcome) => (outcome.status === "failed" ? [outcome.line] : [])),
      ],
    };
-@@ -898,12 +905,17 @@ export interface UpdateEverythingPlan {
+@@ -828,12 +835,17 @@ export interface UpdateEverythingPlan {
      readonly candidates: ReadonlyArray<{ readonly driver: ProviderDriverKind }>;
    }>;
    readonly skipped: ReadonlyArray<SkippedMachine>;
@@ -300,7 +300,7 @@ index f9acdb94e7..87bdfd243f 100644
    readonly skipped: string | null;
    readonly providers: ReadonlyArray<string>;
  }
-@@ -1143,13 +1155,37 @@ export function describeUpdateEverything(
+@@ -1073,13 +1085,37 @@ export function describeUpdateEverything(
      update(machine.environmentId, machine.label, { skipped: machine.reason });
    }
  
@@ -339,7 +339,7 @@ index f9acdb94e7..87bdfd243f 100644
          providers: providerCount,
          providerMachines: plan.providerMachines.length,
        },
-@@ -1163,6 +1199,6 @@ export function describeUpdateEverything(
+@@ -1093,6 +1129,6 @@ export function describeUpdateEverything(
        plan.servers.find((server) => server.selfUpdate !== "desktop-managed")?.targetVersion ??
        null,
      providerCount,
