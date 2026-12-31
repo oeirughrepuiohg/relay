@@ -15,7 +15,7 @@ index aa951335dd..281f9b8642 100644
  export const make = ElectronUpdater.of({
    setFeedURL: Effect.fn("ElectronUpdater.setFeedURL")(function (options) {
 diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
-index defcfaa167..acaa070e16 100644
+index 6f1ca076759d9448c37304ddea5cb8f5b37cbdac..267b1df6d146994f13b7ae77a9276cd0fad41e70 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.ts
 @@ -1,3 +1,4 @@
@@ -23,7 +23,7 @@ index defcfaa167..acaa070e16 100644
  import {
    DESKTOP_UPDATE_RESTART_MARKER_FILE,
    DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
-@@ -553,6 +554,7 @@ export const make = Effect.gen(function* () {
+@@ -545,6 +546,7 @@ export const make = Effect.gen(function* () {
      ? yield* dpkgOwnsExecutable()
      : Option.isSome(config.appImagePath);
  
@@ -31,7 +31,7 @@ index defcfaa167..acaa070e16 100644
    const officialFeed = Option.exists(
      appUpdateYmlConfig,
      (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
-@@ -911,7 +913,17 @@ export const make = Effect.gen(function* () {
+@@ -903,7 +905,17 @@ export const make = Effect.gen(function* () {
          isArm64HostRunningIntelBuild(environment.runtimeInfo),
        );
        yield* logUpdaterInfo("downloading update");
@@ -50,7 +50,7 @@ index defcfaa167..acaa070e16 100644
        // A later launch can let electron-updater validate and reuse its completed cache entry.
        yield* updateDownloadAttempts(attemptPath, state.availableVersion, "complete");
        return { accepted: true, completed: true };
-@@ -1206,9 +1218,10 @@ export const make = Effect.gen(function* () {
+@@ -1198,9 +1210,10 @@ export const make = Effect.gen(function* () {
            // Finish stopping the backends even when native staging fails. Recovery restarts them.
            const preparation = { error: Option.none<unknown>() };
            preparingInstall = preparation;
@@ -62,7 +62,7 @@ index defcfaa167..acaa070e16 100644
                Effect.forEach(
                  instances,
                  (instance) =>
-@@ -1230,6 +1243,16 @@ export const make = Effect.gen(function* () {
+@@ -1222,6 +1235,16 @@ export const make = Effect.gen(function* () {
              yield* handleUpdaterError(preparation.error.value);
              return { accepted: true, completed: false, failed: true };
            }
@@ -79,7 +79,7 @@ index defcfaa167..acaa070e16 100644
            if (environment.platform === "darwin") yield* keepMacAppName;
            yield* electronUpdater.quitAndInstall({
              isSilent: true,
-@@ -1772,6 +1795,16 @@ export const make = Effect.gen(function* () {
+@@ -1764,6 +1787,16 @@ export const make = Effect.gen(function* () {
          if (preparingInstall) preparingInstall.error = Option.some(error);
          else runEffect(handleUpdaterError(error));
        });

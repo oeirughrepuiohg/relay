@@ -66,7 +66,7 @@ index 07e9c713d293cbaf29c368c52bb232e8fe6c5c63..7f000465527dba5fd82188636458cbb0
   * T3 Code renders `t3-thread://` links as thread chips. Other MCP clients cannot open them, so
   * they get the hosted link Copy thread copies, which opens the thread in either app or a browser.
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.ts b/apps/server/src/mcp/OrchestratorMcpService.ts
-index 30db3f9d07d89de6a2fd38d572e3c192d20dfdc5..2c506bb3df89783118d0b72d4d3ca31dd57edaab 100644
+index d1ce5dbefc723cb04bb72bcf148bf3f5e27aa0da..635d3e009e58488a069f733f2232e014d5385a98 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.ts
 @@ -177,6 +177,7 @@ import {
@@ -77,7 +77,7 @@ index 30db3f9d07d89de6a2fd38d572e3c192d20dfdc5..2c506bb3df89783118d0b72d4d3ca31d
  } from "./McpInvocationContext.ts";
  import * as ToolFailures from "./ToolFailures.ts";
  import * as SpawnGroup from "./spawnGroup.ts";
-@@ -4787,6 +4788,7 @@ const make = Effect.gen(function* () {
+@@ -4808,6 +4809,7 @@ const make = Effect.gen(function* () {
          requestKey: key,
          operation: "thread-send",
        });
@@ -85,7 +85,7 @@ index 30db3f9d07d89de6a2fd38d572e3c192d20dfdc5..2c506bb3df89783118d0b72d4d3ca31d
        const result = yield* threadManagement
          .sendToThread({
            projectId: target.thread.projectId,
-@@ -4797,10 +4799,8 @@ const make = Effect.gen(function* () {
+@@ -4818,10 +4820,8 @@ const make = Effect.gen(function* () {
            }),
            threadId: input.threadId,
            ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
@@ -149,7 +149,7 @@ index 4181c1b636868c4296e55fbe937313863230fe31..956aec0e534103d60e64918f9045d5e2
                  attachments,
                  ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
 diff --git a/apps/server/src/orchestration-v2/NotificationMailbox.ts b/apps/server/src/orchestration-v2/NotificationMailbox.ts
-index a3821de230..8254a1e43d 100644
+index 75eaf10411bf4574ac8c74c28b5dec04c2463b0f..7fd66be890b0cbb96d29653f2e0ece1d8e6938e1 100644
 --- a/apps/server/src/orchestration-v2/NotificationMailbox.ts
 +++ b/apps/server/src/orchestration-v2/NotificationMailbox.ts
 @@ -1,6 +1,7 @@
@@ -160,7 +160,7 @@ index a3821de230..8254a1e43d 100644
    withMessageSenderNote,
    type OrchestrationV2ConversationMessage,
    type OrchestrationV2ThreadProjection,
-@@ -41,7 +42,8 @@ function isThreadMessage(message: PromptMessage, opensThread: boolean) {
+@@ -43,7 +44,8 @@ function isThreadMessage(message: PromptMessage, opensThread: boolean) {
      // t3_thread_read returns the stored text without attached composer records.
      !message.context?.records.length &&
      message.createdBy === "agent" &&
@@ -171,10 +171,10 @@ index a3821de230..8254a1e43d 100644
    );
  }
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index f25159cf0f55549b686e0a2f4ec2e6c94b4b7a3e..fcc99d2355810289747ecd56596a63d8d8d4c088 100644
+index ad7a546f6ccb5abd332bc790ad46f1279a54bc43..16dfc01bb3ee0ea1438c1bfcd1a74907adfe61b9 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -79,6 +79,7 @@ import {
+@@ -80,6 +80,7 @@ import {
    orchestrationV2RunWorkStartedAt,
    RUN_STOPPED_BY_USER_REASON,
    WORKSPACE_MISSING_ERROR_CODE,
@@ -182,7 +182,7 @@ index f25159cf0f55549b686e0a2f4ec2e6c94b4b7a3e..fcc99d2355810289747ecd56596a63d8
  } from "@t3tools/contracts/orchestrationV2";
  import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
  import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-@@ -17978,7 +17979,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -18139,7 +18140,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        }
        if (targetRunId === undefined) return undefined;
        const stoppedBy =
@@ -248,7 +248,7 @@ index 878ec24833..3b1f80a038 100644
        code === undefined ? `${origin} did not answer.` : `${origin} did not answer (${code}).`,
      );
 diff --git a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-index 50e605bc78e0bbddaeadffb733be18ea7df1d85f..b79f68384421367cd4f505478f8f64b859d940e7 100644
+index a3c0f422fc748b52f6b4592db085d78a9def809e..94dde1c030be0b4415b58da6cb6431882e44f968 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
 @@ -15,7 +15,7 @@ import {
@@ -287,7 +287,7 @@ index 50e605bc78e0bbddaeadffb733be18ea7df1d85f..b79f68384421367cd4f505478f8f64b8
      setup();
      const onOpenThread = vi.fn();
 diff --git a/apps/web/src/components/chat/QueuedRunsControl.tsx b/apps/web/src/components/chat/QueuedRunsControl.tsx
-index fd1c379bf5..3f33a4fa96 100644
+index 053edf013141cb3b276b66fb01db23f8ad9a73f7..4194b64e620faab111b90fd6ea11f6e164832618 100644
 --- a/apps/web/src/components/chat/QueuedRunsControl.tsx
 +++ b/apps/web/src/components/chat/QueuedRunsControl.tsx
 @@ -21,7 +21,7 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
@@ -299,7 +299,7 @@ index fd1c379bf5..3f33a4fa96 100644
  import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
  import { Link } from "@tanstack/react-router";
  import {
-@@ -618,7 +618,8 @@ function QueuedMessage(props: {
+@@ -594,7 +594,8 @@ function QueuedMessage(props: {
    const scheduledTaskId = presentation?.scheduledTaskId;
    const sender =
      attribution === "agent" && props.message ? messageSenderReference(props.message) : null;
@@ -310,7 +310,7 @@ index fd1c379bf5..3f33a4fa96 100644
    const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
    const senderTitle = useThreadTitle(senderRef, props.environmentId) || sender?.title?.trim();
 diff --git a/apps/web/src/components/chat/TimelineUserMessageRow.tsx b/apps/web/src/components/chat/TimelineUserMessageRow.tsx
-index 67aa9bc40ec3853fc8bba32dba5d8d017c49b780..151d23e5cf705be8b51823520676edcce57a4d3b 100644
+index ad95720f9578f82cccf89de35d5553581f9c6615..0880a5da4ff14c0cdaf47bb1c23dc9171ec252d4 100644
 --- a/apps/web/src/components/chat/TimelineUserMessageRow.tsx
 +++ b/apps/web/src/components/chat/TimelineUserMessageRow.tsx
 @@ -13,7 +13,7 @@ import {
@@ -362,7 +362,7 @@ index 5221f921f6..14b365ed0f 100644
    ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
      expect(withMessageSenderNote(message, text)).toBe(expected);
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index e64ab0c17681b76331f2ff531964d159ac3c2c62..03e36c134d199cb2a4c3d1bee69cf125997e3c10 100644
+index e6c963c9db73e3a5086b6fee751372ff67d689eb..a0d951ce2f5de3eb6c2a3812be429e657c3c6e65 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
 @@ -170,6 +170,23 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
@@ -389,7 +389,7 @@ index e64ab0c17681b76331f2ff531964d159ac3c2c62..03e36c134d199cb2a4c3d1bee69cf125
  /**
   * A thread that something came from or is about. `environmentId` is absent for a thread in this
   * environment. `title` is its title then, for a client that cannot read the thread itself.
-@@ -807,7 +824,7 @@ export function withMessageSenderNote(
+@@ -811,7 +828,7 @@ export function withMessageSenderNote(
  ): string {
    const agent = message.createdBy === "agent";
    const note =

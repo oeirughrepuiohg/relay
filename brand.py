@@ -23,6 +23,7 @@ for directory in ("apps/server/src/config.ts", "apps/web/src", "apps/desktop/src
                   "packages/client-runtime/src/environmentIdentity.ts",
                   "packages/client-runtime/src/settingsSaveQueue.ts",
                   "packages/client-runtime/src/updateServers.ts",
+                  "packages/client-runtime/src/keybindingIssues.ts",
                   # These expect the messages above.
                   "apps/server/src/cli/update.test.ts", "apps/server/src/cloud/selfUpdate.test.ts"):
     base = Path(directory)

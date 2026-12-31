@@ -1,5 +1,5 @@
 diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopApp.ts
-index 5986d9446e2d8bc2fdd471a26a4fed0b715ad227..7ed2e7c7e7f0efb4038d2834ac9e8ba95d7fa6af 100644
+index 33d312f1e60c853afdf1ccf1f11c3aa78348ab2d..6fa7964b2bed19de90bb47872e08372f5d577481 100644
 --- a/apps/desktop/src/app/DesktopApp.ts
 +++ b/apps/desktop/src/app/DesktopApp.ts
 @@ -16,6 +16,7 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
@@ -106,7 +106,7 @@ index b4a624e3bb..1ada5c9de7 100644
          const own = projectMcpServerConfigs(settings, project.id);
          if (settings === null || Object.keys(own).length === 0) return null;
 diff --git a/apps/desktop/vite.config.ts b/apps/desktop/vite.config.ts
-index 86d333ff8bd0035540f734b60b3cc4791f765cbb..97aa50064183c05fd483302ddc7b80e0ab3ee121 100644
+index 0e474d37f914b7acc48aab800e1684269843d474..64099ff75df36b572e616a6b3a9402b6aeca931f 100644
 --- a/apps/desktop/vite.config.ts
 +++ b/apps/desktop/vite.config.ts
 @@ -233,7 +233,12 @@ export default defineConfig({

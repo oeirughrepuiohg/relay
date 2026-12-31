@@ -69,10 +69,10 @@ index ccc321fdda341cba9585ec5456cfd795dfe6c74e..f7449e1b9bcf3acf047c484fd24175e6
    connectConfig: __T3CODE_BUILD_CONNECT_CONFIG__,
    isCustomFrontend: () => ipcRenderer.sendSync(IpcChannels.IS_CUSTOM_FRONTEND_CHANNEL) === true,
 diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
-index 979f2ec593..7559bde1dd 100644
+index fad0979a3b2cfac74fd88545c831cada130601f2..068296e98b75e759aac9f30907a8057069837fb1 100644
 --- a/apps/web/src/appInit.tsx
 +++ b/apps/web/src/appInit.tsx
-@@ -42,6 +42,7 @@ import {
+@@ -46,6 +46,7 @@ import {
    useComposerDraftStore,
  } from "./composerDraftStore";
  import { environmentCatalog } from "./connection/catalog";
@@ -80,7 +80,7 @@ index 979f2ec593..7559bde1dd 100644
  import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
  import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
  import { startThemeBackground } from "./themeBackground";
-@@ -332,6 +333,7 @@ export function startAppServices(): AppRouter {
+@@ -350,6 +351,7 @@ export function startAppServices(): AppRouter {
    startThemeBackground();
    startBrowserChromeThemeSync(router);
    startDefaultThemeAdoption();
