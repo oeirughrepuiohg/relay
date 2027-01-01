@@ -132,7 +132,7 @@ index daa93e10f733a50ec39bf6b72bb20c009ea14a1f..4b6e64bad2ed4ac6cc601fb9a4c1cf17
            ),
        }),
 diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
-index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b91bca255 100644
+index 83a58bf39c07c272f738d3c23fda97dbc780fd52..c08268df2f4155b81f0d7e713dce7a3084739de1 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.ts
 @@ -1,4 +1,5 @@
@@ -141,7 +141,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
  import {
    DESKTOP_UPDATE_RESTART_MARKER_FILE,
    DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
-@@ -487,11 +488,32 @@ export const make = Effect.gen(function* () {
+@@ -491,11 +492,32 @@ export const make = Effect.gen(function* () {
    // through such a switch, and never below that release: version order alone cannot tell whether
    // a Stable knows a Nightly's migrations.
    const releaseFloorRef = yield* Ref.make(Option.none<string>());
@@ -175,7 +175,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
      ),
    );
  
-@@ -519,18 +541,6 @@ export const make = Effect.gen(function* () {
+@@ -523,18 +545,6 @@ export const make = Effect.gen(function* () {
        }),
      );
  
@@ -194,7 +194,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
    // electron-updater uses this marker to install .deb updates with dpkg.
    const hasDebMarker =
      environment.platform === "linux" && environment.isPackaged
-@@ -546,7 +556,7 @@ export const make = Effect.gen(function* () {
+@@ -550,7 +560,7 @@ export const make = Effect.gen(function* () {
      ? yield* dpkgOwnsExecutable()
      : Option.isSome(config.appImagePath);
  
@@ -203,7 +203,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
    const officialFeed = Option.exists(
      appUpdateYmlConfig,
      (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
-@@ -589,7 +599,9 @@ export const make = Effect.gen(function* () {
+@@ -593,7 +603,9 @@ export const make = Effect.gen(function* () {
    const channelBlockedReason = (channel: DesktopUpdateChannel): Option.Option<string> =>
      channel === "nightly" && !policy.allowNightly
        ? Option.some(
@@ -214,7 +214,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
          )
        : Option.none();
  
-@@ -600,9 +612,7 @@ export const make = Effect.gen(function* () {
+@@ -604,9 +616,7 @@ export const make = Effect.gen(function* () {
          if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
          // Manual checks follow the saved track without a reinstall or a downgrade.
          if (manualInstall) return compareSemverVersions(version, environment.appVersion) > 0;
@@ -225,7 +225,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
        }),
      );
  
-@@ -610,7 +620,6 @@ export const make = Effect.gen(function* () {
+@@ -614,7 +624,6 @@ export const make = Effect.gen(function* () {
    // A track the policy blocks is never named as the one to switch to.
    const noOfferState = (state: DesktopUpdateState, checkedAt: string) =>
      Effect.map(Ref.get(releaseFloorRef), (floor) => {
@@ -233,7 +233,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
        if (manualInstall || Option.isSome(floor) || buildChannel === state.channel) {
          return reduceDesktopUpdateStateOnNoUpdate(state, checkedAt);
        }
-@@ -734,8 +743,7 @@ export const make = Effect.gen(function* () {
+@@ -738,8 +747,7 @@ export const make = Effect.gen(function* () {
  
        // The release a guarded switch cleared stays on offer until this build leaves its track.
        const switchPending =
@@ -243,7 +243,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
        return yield* runUpdaterCheck(allowDowngrade || switchPending).pipe(
          Effect.andThen(Ref.set(lastCheckFailedRef, false)),
          Effect.as(true),
-@@ -859,9 +867,7 @@ export const make = Effect.gen(function* () {
+@@ -864,9 +872,7 @@ export const make = Effect.gen(function* () {
        if (source === "explicit") {
          // electron-updater downloads what its last check found, which can be hours old.
          yield* logUpdaterInfo("checking for updates", { reason: "download" });
@@ -254,7 +254,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
            Effect.as(true),
            // A failed check keeps electron-updater's earlier result, so the known offer still downloads.
            Effect.catchTags({
-@@ -1729,6 +1735,9 @@ export const make = Effect.gen(function* () {
+@@ -1748,6 +1754,9 @@ export const make = Effect.gen(function* () {
        }
  
        const settings = yield* desktopSettings.get;
@@ -264,7 +264,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
        const disabledReason = yield* resolveDisabledReason;
        // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
        yield* Ref.set(
-@@ -1737,8 +1746,8 @@ export const make = Effect.gen(function* () {
+@@ -1756,8 +1765,8 @@ export const make = Effect.gen(function* () {
        );
        yield* setState(
          yield* baseUpdateState(
@@ -275,7 +275,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
          ),
        );
        if (Option.isSome(disabledReason)) {
-@@ -1758,7 +1767,7 @@ export const make = Effect.gen(function* () {
+@@ -1777,7 +1786,7 @@ export const make = Effect.gen(function* () {
  
        yield* electronUpdater.setAutoDownload(false);
        yield* electronUpdater.setAutoInstallOnAppQuit(false);
@@ -284,7 +284,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
        yield* electronUpdater.setDisableDifferentialDownload(
          isArm64HostRunningIntelBuild(environment.runtimeInfo),
        );
-@@ -1812,6 +1821,12 @@ export const make = Effect.gen(function* () {
+@@ -1831,6 +1840,12 @@ export const make = Effect.gen(function* () {
        options?: { readonly minimumVersion?: string | undefined },
      ) {
        yield* Effect.annotateCurrentSpan({ channel: nextChannel });
@@ -297,7 +297,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
        if (Option.isSome(channelBlockedReason(nextChannel))) {
          return yield* new DesktopUpdateChannelManagedError({
            channel: nextChannel,
-@@ -1834,6 +1849,7 @@ export const make = Effect.gen(function* () {
+@@ -1853,6 +1868,7 @@ export const make = Effect.gen(function* () {
        }
  
        return yield* Effect.gen(function* () {
@@ -305,7 +305,7 @@ index 267b1df6d146994f13b7ae77a9276cd0fad41e70..9817584836c0acbd90afbf72ca863e6b
          const previousFloor = yield* Ref.getAndSet(
            releaseFloorRef,
            Option.fromNullishOr(options?.minimumVersion),
-@@ -1843,34 +1859,34 @@ export const make = Effect.gen(function* () {
+@@ -1862,34 +1878,34 @@ export const make = Effect.gen(function* () {
          // A build from another track re-checks, so retrying a track switch finds an older release.
          // So does a retained offer below the new floor, which must not install.
          if (
@@ -771,7 +771,7 @@ index de49468b26c5d3c53b53f2e5af192d429c8239e7..c13ced65f29fcffa2c3ac10f24cb901d
  
  export const RuntimeMode = Schema.Literals(["web", "desktop"]);
 diff --git a/apps/server/src/telemetry/AnalyticsService.test.ts b/apps/server/src/telemetry/AnalyticsService.test.ts
-index 1fea1128744c96c07de5945360843662555853ae..53a5a2340d92afab4c55f7eb1c46e37266b9602b 100644
+index 2e00c523b1d6a06b34137956a72ca453a797fdc0..ce7cda5a2f821dbbbdb8cbcbc4d4e66c9d297080 100644
 --- a/apps/server/src/telemetry/AnalyticsService.test.ts
 +++ b/apps/server/src/telemetry/AnalyticsService.test.ts
 @@ -15,6 +15,7 @@ import type * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -796,7 +796,7 @@ index 1fea1128744c96c07de5945360843662555853ae..53a5a2340d92afab4c55f7eb1c46e372
  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService", (it) => {
    it.effect("batches thread reads by route, provider and result only at Full", () =>
      Effect.gen(function* () {
-@@ -173,6 +181,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
+@@ -175,6 +183,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
      }),
    );
  
@@ -831,7 +831,7 @@ index 1fea1128744c96c07de5945360843662555853ae..53a5a2340d92afab4c55f7eb1c46e372
      Effect.gen(function* () {
        const batches = yield* sentBy((analytics) =>
 diff --git a/apps/server/src/telemetry/AnalyticsService.ts b/apps/server/src/telemetry/AnalyticsService.ts
-index 2370bf7cb195be528506338d06552a062aec9fbd..334848a7beccfee8cb5ac2ffa97e0b5b78d3154a 100644
+index 1c9d51361f53f495684f103f4f80b398b8c598b8..593c41fb6a91f3017206404125644aae230ccc4a 100644
 --- a/apps/server/src/telemetry/AnalyticsService.ts
 +++ b/apps/server/src/telemetry/AnalyticsService.ts
 @@ -234,7 +234,12 @@ export const make = Effect.gen(function* () {
@@ -1456,10 +1456,10 @@ index c020c18f9a..cd6f048e16 100644
        control={
          <div className="flex gap-2">
 diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
-index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a621e5ed321 100644
+index 77772dd21d682a32b2e70b07e6c03dd5f9bc8a7d..84362a1d0109e9894b3811e7eac1844aeaf80966 100644
 --- a/apps/web/src/components/settings/ConnectionsSettings.tsx
 +++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
-@@ -157,6 +157,15 @@ import {
+@@ -161,6 +161,15 @@ import {
    SavedBackendListRow,
  } from "./SavedEnvironmentRows";
  import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
@@ -1475,7 +1475,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
  
  const DEFAULT_TAILSCALE_SERVE_PORT = 443;
  const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
-@@ -178,6 +187,13 @@ function LocalVersionStatusLabel() {
+@@ -182,6 +191,13 @@ function LocalVersionStatusLabel() {
  
  /** Environments lists the machines this app connects to; access covers who may reach one of them. */
  export function ConnectionsSettings({ view }: { readonly view: "environments" | "access" }) {
@@ -1489,7 +1489,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
    return view === "access" ? (
      <AccessSettings />
    ) : (
-@@ -422,7 +438,7 @@ function ConnectionsSettingsContent({
+@@ -426,7 +442,7 @@ function ConnectionsSettingsContent({
    };
    // The map is the page's main view where there is room; the list is its equivalent everywhere.
    const roomForMap = useMediaQuery("md");
@@ -1498,7 +1498,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
    const environmentsView = roomForMap ? (pickedEnvironmentsView ?? "map") : "list";
    const [removingSavedEnvironmentId, setRemovingSavedEnvironmentId] =
      useState<EnvironmentId | null>(null);
-@@ -483,11 +499,11 @@ function ConnectionsSettingsContent({
+@@ -496,11 +512,11 @@ function ConnectionsSettingsContent({
      m,
    );
    const desktopNetworkAccess = useEnvironmentQuery(
@@ -1512,7 +1512,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
      m,
    );
    const desktopWslState = desktopWsl.data;
-@@ -1179,10 +1195,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1196,10 +1212,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                canWrite={canWriteAccess}
              />
            ) : null}
@@ -1526,7 +1526,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
              {...searchableSetting("connections-environment")}
              title={
                accessEnvironment?.label ??
-@@ -1228,6 +1245,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1245,6 +1262,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                            : gt({ context: "verb, pin an environment" })`Pin`}
                        </MenuItem>
                      ) : null}
@@ -1536,7 +1536,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
                      <EnvironmentIconMenu
                        environmentId={accessEnvironmentId}
                        serverConfig={accessServerConfig}
-@@ -1242,12 +1262,17 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1259,12 +1279,17 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
              }
            >
              {accessServerConfig?.managedPolicy ? (
@@ -1555,7 +1555,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
                  title={gt`Version`}
                  description={
                    primaryServerUpdateState.status !== "idle" ? (
-@@ -1296,16 +1321,20 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1313,16 +1338,20 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                />
              ) : null}
              {canManageLocalBackend && desktopBridge ? (
@@ -1580,7 +1580,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
                <CloudLinkRow
                  environmentId={accessEnvironmentId}
                  canReadRelay={canReadRelay}
-@@ -1323,7 +1352,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1340,7 +1369,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
              {isPrimaryAccess && accessEnvironment ? (
                <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
              ) : null}
@@ -1590,7 +1590,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
                <SettingsRow
                  title={searchableSetting("preview-tunnel").title}
                  description={gt`Lets other devices open this machine's local servers: browser tabs loaded on the device, Open on this device, and port forwarding. Off: browser tabs stream from this machine.`}
-@@ -1355,7 +1385,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1372,7 +1402,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                  />
                </details>
              ) : null}
@@ -1599,7 +1599,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
  
            <AlertDialog
              open={pendingDesktopServerExposureMode !== null && canManageLocalBackend}
-@@ -1374,7 +1404,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1391,7 +1421,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                  <AlertDialogDescription>
                    {pendingDesktopServerExposureMode === "network-accessible"
                      ? gt`Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.`
@@ -1608,7 +1608,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
                  </AlertDialogDescription>
                </AlertDialogHeader>
                <AlertDialogFooter>
-@@ -1638,6 +1668,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1655,6 +1685,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
              </DialogPopup>
            </Dialog>
          </>
@@ -1619,7 +1619,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
        ) : (
          <SettingsSection {...searchableSetting("connections-environment")}>
            <SettingsRow
-@@ -1652,14 +1686,35 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1669,14 +1703,35 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
    if (showsAccess) return primarySettings;
  
    return (
@@ -1658,7 +1658,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
          title={gt`Environments`}
          titleAction={
            roomForMap ? (
-@@ -1680,28 +1735,28 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1697,28 +1752,28 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
              </ToggleGroup>
            ) : null
          }
@@ -1705,7 +1705,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
              onAddEnvironment={openAddEnvironment}
              renderSavedEnvironment={(environment) =>
                listedEnvironments.some(
-@@ -1763,7 +1818,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1780,7 +1835,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
              />
            </>
          )}
@@ -1714,7 +1714,7 @@ index bfd3ababb586cfe7d2cbcd24f826a65809c7d587..44977b538f43b1a19fc0fcd269556a62
        {hasCloudPublicConfig() ? (
          <RemoveT3ConnectEnvironmentDialog
            environmentLabel={pendingT3ConnectRemoval?.label ?? null}
-@@ -1776,18 +1831,20 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+@@ -1793,18 +1848,20 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
            }}
          />
        ) : null}
@@ -1817,11 +1817,11 @@ index 1eb0310fdc..8e5e6c50b5 100644
            key={`${environmentId}:${JSON.stringify(search)}`}
            environmentId={environmentId}
 diff --git a/apps/web/src/components/settings/LabsSettingsPanel.tsx b/apps/web/src/components/settings/LabsSettingsPanel.tsx
-index c14227b5f8e7021a157a18cf67ca8ac1971b8993..4c3f7c17d7a74143e71da1f22d3b311262daa367 100644
+index 8e497241a7e6ccd5563bcb5176e10250576de28a..649742a3ff9cc2a676174a3823d43e28bc7284d6 100644
 --- a/apps/web/src/components/settings/LabsSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/LabsSettingsPanel.tsx
-@@ -7,7 +7,9 @@ import { TriangleAlertIcon, XIcon } from "lucide-react";
- import { hiddenSettingInUse, hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
+@@ -6,7 +6,9 @@ import { useAuth } from "@clerk/react";
+ import { TriangleAlertIcon, XIcon } from "lucide-react";
  import { T, useGT, useMessages } from "gt-react";
  
 +import { IS_RELAY_BUILD } from "~/branding";
@@ -1830,7 +1830,7 @@ index c14227b5f8e7021a157a18cf67ca8ac1971b8993..4c3f7c17d7a74143e71da1f22d3b3112
  import { isElectron } from "~/env";
  import {
    updateClientSettings,
-@@ -38,10 +40,10 @@ export function LabsSettingsPanel() {
+@@ -37,10 +39,10 @@ export function LabsSettingsPanel() {
          <BroadcastModeRow />
          {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
          {/* Clerk is only mounted when this build has T3 Connect. */}
@@ -1842,8 +1842,8 @@ index c14227b5f8e7021a157a18cf67ca8ac1971b8993..4c3f7c17d7a74143e71da1f22d3b3112
 +        {!IS_RELAY_BUILD && isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
          <DeleteOldToolCallsRow />
        </SettingsSection>
-       <HiddenSettingsSection />
-@@ -146,7 +148,8 @@ function BroadcastModeRow() {
+       <SettingsSection {...subsection("really-early")}>
+@@ -122,7 +124,8 @@ function BroadcastModeRow() {
    );
  }
  
@@ -1891,7 +1891,7 @@ index b02e7c4dcc..0fcd5eaf92 100644
    const gt = useGT();
    return useCopyToClipboard<{ url: string }>({
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index c9b4afbb1085f3fdb0f91d9392bb53c9309c1bfc..ad90942c17d9e612f4421f2475317eaccac18220 100644
+index 0c719dc35872734167828467e99762526ccb24d7..de71d9b9cc83e35fbfa9581814a89b164f808bba 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
 @@ -43,7 +43,14 @@ import { createModelSelection, pickModelSelection } from "@t3tools/shared/model"
@@ -1910,7 +1910,7 @@ index c9b4afbb1085f3fdb0f91d9392bb53c9309c1bfc..ad90942c17d9e612f4421f2475317eac
  import { AboutVersionTitle } from "./AboutVersionTitle";
  import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
  import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
-@@ -211,10 +218,11 @@ function AboutVersionSection() {
+@@ -212,10 +219,11 @@ function AboutVersionSection() {
      hasDesktopBridge && primaryPolicy?.limits?.updates?.allowNightly === false
        ? primaryPolicy.organization
        : undefined;
@@ -1923,7 +1923,7 @@ index c9b4afbb1085f3fdb0f91d9392bb53c9309c1bfc..ad90942c17d9e612f4421f2475317eac
      updateState?.enabled !== false && desktopUpdateChannelOf(appVersion) !== selectedUpdateChannel;
    const unswitchedMachines =
      (appOffTrack ? 1 : 0) +
-@@ -315,7 +323,7 @@ function AboutVersionSection() {
+@@ -316,7 +324,7 @@ function AboutVersionSection() {
            size="xs"
            variant="link"
            onClick={() =>
@@ -1932,7 +1932,7 @@ index c9b4afbb1085f3fdb0f91d9392bb53c9309c1bfc..ad90942c17d9e612f4421f2475317eac
            }
          >
            <T>Open downloads</T>
-@@ -354,7 +362,7 @@ function AboutVersionSection() {
+@@ -355,7 +363,7 @@ function AboutVersionSection() {
            </Tooltip>
          }
        />
@@ -1941,7 +1941,7 @@ index c9b4afbb1085f3fdb0f91d9392bb53c9309c1bfc..ad90942c17d9e612f4421f2475317eac
          <SettingsRow
            {...setting("update-track")}
            description={
-@@ -531,7 +539,7 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -532,7 +540,7 @@ export function useSettingsRestore(onRestored?: () => void) {
      DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded
        ? [gt`Only when a thread needs you`]
        : []),
@@ -1950,7 +1950,7 @@ index c9b4afbb1085f3fdb0f91d9392bb53c9309c1bfc..ad90942c17d9e612f4421f2475317eac
        ? [gt`T3 Connect join requests`]
        : []),
      ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
-@@ -742,7 +750,6 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -743,7 +751,6 @@ export function useSettingsRestore(onRestored?: () => void) {
        usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
        timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
        notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
@@ -1958,7 +1958,7 @@ index c9b4afbb1085f3fdb0f91d9392bb53c9309c1bfc..ad90942c17d9e612f4421f2475317eac
        inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
        notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
        wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
-@@ -932,7 +939,7 @@ export function GeneralSettingsPanel() {
+@@ -934,7 +941,7 @@ export function GeneralSettingsPanel() {
              />
            }
          />
@@ -1967,7 +1967,7 @@ index c9b4afbb1085f3fdb0f91d9392bb53c9309c1bfc..ad90942c17d9e612f4421f2475317eac
            <SettingsRow
              {...setting("host-request-notifications")}
              description={
-@@ -1335,9 +1342,11 @@ export function GeneralSettingsPanel() {
+@@ -1337,9 +1344,11 @@ export function GeneralSettingsPanel() {
          />
        </SettingsSection>
  
@@ -1979,7 +1979,7 @@ index c9b4afbb1085f3fdb0f91d9392bb53c9309c1bfc..ad90942c17d9e612f4421f2475317eac
      </SettingsPageContainer>
    );
  }
-@@ -2780,6 +2789,7 @@ export function MaintenanceSettingsPanel() {
+@@ -2782,6 +2791,7 @@ export function MaintenanceSettingsPanel() {
  
        <StorageCleanupSections />
  
@@ -1987,7 +1987,7 @@ index c9b4afbb1085f3fdb0f91d9392bb53c9309c1bfc..ad90942c17d9e612f4421f2475317eac
        <SettingsSection {...subsection("diagnostics-section")}>
          <AgentFeedbackRow />
          <SettingsRow
-@@ -2802,6 +2812,7 @@ export function MaintenanceSettingsPanel() {
+@@ -2804,6 +2814,7 @@ export function MaintenanceSettingsPanel() {
            }
          />
        </SettingsSection>
@@ -1995,7 +1995,7 @@ index c9b4afbb1085f3fdb0f91d9392bb53c9309c1bfc..ad90942c17d9e612f4421f2475317eac
      </SettingsPageContainer>
    );
  }
-@@ -2848,11 +2859,11 @@ export function AboutSettingsPanel() {
+@@ -2850,11 +2861,11 @@ export function AboutSettingsPanel() {
              />
            </>
          )}
@@ -2009,7 +2009,7 @@ index c9b4afbb1085f3fdb0f91d9392bb53c9309c1bfc..ad90942c17d9e612f4421f2475317eac
              control={
                // The agents hash opens setup itself, past the first-run sign-in step.
                <Button
-@@ -2865,13 +2876,18 @@ export function AboutSettingsPanel() {
+@@ -2867,13 +2878,18 @@ export function AboutSettingsPanel() {
              }
            />
          )}
@@ -2030,7 +2030,7 @@ index c9b4afbb1085f3fdb0f91d9392bb53c9309c1bfc..ad90942c17d9e612f4421f2475317eac
                : gt`How we handle your data. ${{ telemetryOff }}`
            }
 diff --git a/apps/web/src/components/settings/SettingsScopeSentence.tsx b/apps/web/src/components/settings/SettingsScopeSentence.tsx
-index 358fca93082dccb058ee6209406011e733a14d1a..c9b331e99e6edd7ea74dfcf9b3ebab4b839916a1 100644
+index f5767c03c30f819ae96e3838d31140f0d3b2d0df..137eca953a285a6ebbb55778f4300dfc23ecefb7 100644
 --- a/apps/web/src/components/settings/SettingsScopeSentence.tsx
 +++ b/apps/web/src/components/settings/SettingsScopeSentence.tsx
 @@ -60,6 +60,7 @@ import {
@@ -2051,10 +2051,10 @@ index 358fca93082dccb058ee6209406011e733a14d1a..c9b331e99e6edd7ea74dfcf9b3ebab4b
    const props: SettingsScopeMenuProps = {
      value: scope.search,
 diff --git a/apps/web/src/components/settings/SettingsSidebarNav.tsx b/apps/web/src/components/settings/SettingsSidebarNav.tsx
-index f2bcb32587710e4aca81cfd97edd8d1d6ac3926d..ddae67cb4bce3ec0fb61980841349c87c2ec0b04 100644
+index f19ca144bb40b75a64995f0932419b9a3193cdd8..3465c1f00d62b89261f27bc70c5127cebe91b5ae 100644
 --- a/apps/web/src/components/settings/SettingsSidebarNav.tsx
 +++ b/apps/web/src/components/settings/SettingsSidebarNav.tsx
-@@ -132,7 +132,8 @@ const SETTINGS_SECTION_ICONS: Readonly<
+@@ -130,7 +130,8 @@ const SETTINGS_SECTION_ICONS: Readonly<
  
  // Detail pages without a nav entry highlight the page that links to them.
  const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
@@ -2078,7 +2078,7 @@ index 9c4b52f57213a05ce6bf4371556dcb86dcbfbae5..948e73a497b7a78d227aebed07adff1c
    return (host: TelemetryHost): string | null => {
      switch (host.state) {
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 271f7fff852c1a287d83d1c16950ddd2e58187a0..9957c099c901749f77744fceae098675f38589ae 100644
+index ef06eb3db0a2e3f72062a026bbfc3a50efeb0dcb..5905735319464b8e1c8211ab10d702bff61e90b0 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
 @@ -20,6 +20,11 @@ import { SUPPORTED_LOCALES } from "../../i18n/locales";
@@ -2093,7 +2093,7 @@ index 271f7fff852c1a287d83d1c16950ddd2e58187a0..9957c099c901749f77744fceae098675
  
  export type SettingsPath =
    | "/settings/projects"
-@@ -86,6 +91,8 @@ export interface SettingsSearchItem {
+@@ -85,6 +90,8 @@ export interface SettingsSearchItem {
    readonly textGeneratorsOnly?: boolean;
    readonly secondary?: boolean;
    readonly requiresThreadAutoSettlement?: boolean;
@@ -2102,7 +2102,7 @@ index 271f7fff852c1a287d83d1c16950ddd2e58187a0..9957c099c901749f77744fceae098675
  }
  
  export interface SettingsSearchAvailability {
-@@ -135,6 +142,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
+@@ -134,6 +141,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
    "/settings/archived": msg({
      context: "noun, settings page of archived threads",
    })`Archive`,
@@ -2110,7 +2110,7 @@ index 271f7fff852c1a287d83d1c16950ddd2e58187a0..9957c099c901749f77744fceae098675
  };
  
  /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
-@@ -142,6 +150,7 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> =
+@@ -141,6 +149,7 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> =
    ...SETTINGS_SECTION_LABELS,
    "/settings/source-control": msg({ context: "settings navigation item" })`Source control & issues`,
    "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,
@@ -2118,7 +2118,7 @@ index 271f7fff852c1a287d83d1c16950ddd2e58187a0..9957c099c901749f77744fceae098675
  };
  
  type SettingsNavGroup = {
-@@ -182,7 +191,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+@@ -181,7 +190,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
    },
    {
      heading: msg("Connections"),
@@ -2127,7 +2127,7 @@ index 271f7fff852c1a287d83d1c16950ddd2e58187a0..9957c099c901749f77744fceae098675
    },
    {
      heading: msg("More"),
-@@ -1834,7 +1843,8 @@ const SETTINGS_ROWS = [
+@@ -1839,7 +1848,8 @@ const SETTINGS_ROWS = [
    },
  ] as const satisfies ReadonlyArray<SettingsSearchItem>;
  
@@ -2137,7 +2137,7 @@ index 271f7fff852c1a287d83d1c16950ddd2e58187a0..9957c099c901749f77744fceae098675
  
  // Panels take their section headings from here, so search finds each row by the heading shown above it.
  const SETTINGS_SUBSECTIONS = {
-@@ -1919,6 +1929,7 @@ const SETTINGS_SUBSECTIONS = {
+@@ -1925,6 +1935,7 @@ const SETTINGS_SUBSECTIONS = {
      rows: ["background-activity", "keep-awake-while-agents-work", "git-fetch-interval"],
    },
    "diagnostics-section": { title: msg("Diagnostics"), rows: ["agent-feedback", "diagnostics"] },
@@ -2145,7 +2145,7 @@ index 271f7fff852c1a287d83d1c16950ddd2e58187a0..9957c099c901749f77744fceae098675
    browser: {
      title: msg("Browsing"),
      rows: [
-@@ -2037,7 +2048,6 @@ const SETTINGS_SUBSECTIONS = {
+@@ -2043,7 +2054,6 @@ const SETTINGS_SUBSECTIONS = {
        "guest-links",
        "workflows-beta",
        "background-compaction-beta",
@@ -2153,7 +2153,7 @@ index 271f7fff852c1a287d83d1c16950ddd2e58187a0..9957c099c901749f77744fceae098675
        "delete-old-tool-calls",
      ],
    },
-@@ -2062,7 +2072,7 @@ const headingByRow = new Map<string, string | Msg>(
+@@ -2068,7 +2078,7 @@ const headingByRow = new Map<string, string | Msg>(
    ),
  );
  
@@ -2162,7 +2162,7 @@ index 271f7fff852c1a287d83d1c16950ddd2e58187a0..9957c099c901749f77744fceae098675
    const heading = headingByRow.get(item.id);
    return heading ? { ...item, searchTerms: [heading, ...(item.searchTerms ?? [])] } : item;
  });
-@@ -2219,6 +2229,7 @@ export function filterAvailableSettingsSearchItems(
+@@ -2225,6 +2235,7 @@ export function filterAvailableSettingsSearchItems(
    const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
    return items.filter(
      (item) =>
@@ -2170,7 +2170,7 @@ index 271f7fff852c1a287d83d1c16950ddd2e58187a0..9957c099c901749f77744fceae098675
        (!item.cloudOnly || availability.hasCloudPublicConfig) &&
        (!item.environmentOnly || availability.hasEnvironment) &&
        (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
-@@ -2246,6 +2257,7 @@ export function settingsForThisPlatform(
+@@ -2252,6 +2263,7 @@ export function settingsForThisPlatform(
    const platform = typeof navigator === "undefined" ? "" : navigator.platform;
    return items.filter(
      (item) =>
@@ -2178,7 +2178,7 @@ index 271f7fff852c1a287d83d1c16950ddd2e58187a0..9957c099c901749f77744fceae098675
        (isElectron || item.desktopOnly !== true) &&
        (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
        (!item.macOnly || isMacPlatform(platform)) &&
-@@ -2282,6 +2294,7 @@ export function searchSettings(
+@@ -2288,6 +2300,7 @@ export function searchSettings(
          normalizeSearchText(mSource(SETTINGS_SECTION_LABELS[item.to])),
          displayedTitle,
          normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
@@ -2187,7 +2187,7 @@ index 271f7fff852c1a287d83d1c16950ddd2e58187a0..9957c099c901749f77744fceae098675
          ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mSource(term))),
          ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-index a672cd536c..7152dde021 100644
+index 50576dc7d16f3387215e4883cf0ea2106f3e6a58..c4cdb91997cdbe7738fadd0b48ce8d325d91dcc6 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 +++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 @@ -1,8 +1,8 @@
@@ -2224,7 +2224,7 @@ index a672cd536c..7152dde021 100644
              >
                <T>Open downloads</T>
              </Button>
-@@ -731,7 +725,7 @@ function SidebarUpdateControl() {
+@@ -732,7 +726,7 @@ function SidebarUpdateControl() {
    return (
      <>
        {manualVersion && state && !run ? (
@@ -2513,7 +2513,7 @@ index 51e0ce030150719fd4173f1ceb9fc6f54d403068..d5bd012e7c1d53fe3cfb62ff79549dfd
        await NodeFSP.copyFile(new URL(`../${file}`, import.meta.url), NodePath.join(root, file));
      }
 diff --git a/apps/web/src/components/ChatView.browser.test.tsx b/apps/web/src/components/ChatView.browser.test.tsx
-index 86674b9bf81eb20254a5ae8b5204ded2deb6f219..1c3deaa33a8617fdc8759e7c810c55bf7ec6138b 100644
+index 1ada5447238243656d33f98816058a474eb59f1d..0eff91e20689e3306dfb14da11544852521f083f 100644
 --- a/apps/web/src/components/ChatView.browser.test.tsx
 +++ b/apps/web/src/components/ChatView.browser.test.tsx
 @@ -1928,7 +1928,9 @@ it("a tool call's start and finish reach the timeline without rendering the chat

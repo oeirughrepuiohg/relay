@@ -190,28 +190,28 @@ index 5f558940fc..cc150b0b93 100644
        ))}
      </>
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-index c6098a4652..a672cd536c 100644
+index ae6cd6e3af3b22a4bf282d70919b60c0360983e5..50576dc7d16f3387215e4883cf0ea2106f3e6a58 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 +++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-@@ -410,9 +410,11 @@ function SidebarUpdateControl() {
+@@ -411,9 +411,11 @@ function SidebarUpdateControl() {
          bridge && action === "none" && canCheckForUpdate(state)
            ? bridge.checkForUpdate()
            : undefined;
 -      void Promise.allSettled([appCheck, checkProviderUpdates({ quiet: true })]).then(() =>
--        setProviderCheck(null),
+-        setRunningDialogChecks((count) => count - 1),
 -      );
 +      void Promise.allSettled([
 +        appCheck,
 +        checkProviderUpdates({ quiet: true }),
 +        everything.refreshHub?.(),
-+      ]).then(() => setProviderCheck(null));
++      ]).then(() => setRunningDialogChecks((count) => count - 1));
        return;
      }
  
-@@ -462,7 +464,9 @@ function SidebarUpdateControl() {
+@@ -463,7 +465,9 @@ function SidebarUpdateControl() {
        });
-     setProviderCheck("button");
-     const providersChecked = checkProviderUpdates().finally(() => setProviderCheck(null));
+     setIsCheckingProviders(true);
+     const providersChecked = checkProviderUpdates().finally(() => setIsCheckingProviders(false));
 -    void Promise.allSettled([appCheck, providersChecked]).then(() => setIsActionPending(false));
 +    void Promise.allSettled([appCheck, providersChecked, everything.refreshHub?.()]).then(() =>
 +      setIsActionPending(false),

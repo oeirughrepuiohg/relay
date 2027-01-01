@@ -15,7 +15,7 @@ index aa951335dd..281f9b8642 100644
  export const make = ElectronUpdater.of({
    setFeedURL: Effect.fn("ElectronUpdater.setFeedURL")(function (options) {
 diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
-index 6f1ca076759d9448c37304ddea5cb8f5b37cbdac..267b1df6d146994f13b7ae77a9276cd0fad41e70 100644
+index de961c1b09e9bd2be97ece396867a6c4f49adbdc..83a58bf39c07c272f738d3c23fda97dbc780fd52 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.ts
 @@ -1,3 +1,4 @@
@@ -23,7 +23,7 @@ index 6f1ca076759d9448c37304ddea5cb8f5b37cbdac..267b1df6d146994f13b7ae77a9276cd0
  import {
    DESKTOP_UPDATE_RESTART_MARKER_FILE,
    DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
-@@ -545,6 +546,7 @@ export const make = Effect.gen(function* () {
+@@ -549,6 +550,7 @@ export const make = Effect.gen(function* () {
      ? yield* dpkgOwnsExecutable()
      : Option.isSome(config.appImagePath);
  
@@ -31,7 +31,7 @@ index 6f1ca076759d9448c37304ddea5cb8f5b37cbdac..267b1df6d146994f13b7ae77a9276cd0
    const officialFeed = Option.exists(
      appUpdateYmlConfig,
      (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
-@@ -903,7 +905,17 @@ export const make = Effect.gen(function* () {
+@@ -911,7 +913,17 @@ export const make = Effect.gen(function* () {
          isArm64HostRunningIntelBuild(environment.runtimeInfo),
        );
        yield* logUpdaterInfo("downloading update");
@@ -50,7 +50,7 @@ index 6f1ca076759d9448c37304ddea5cb8f5b37cbdac..267b1df6d146994f13b7ae77a9276cd0
        // A later launch can let electron-updater validate and reuse its completed cache entry.
        yield* updateDownloadAttempts(attemptPath, state.availableVersion, "complete");
        return { accepted: true, completed: true };
-@@ -1198,9 +1210,10 @@ export const make = Effect.gen(function* () {
+@@ -1206,9 +1218,10 @@ export const make = Effect.gen(function* () {
            // Finish stopping the backends even when native staging fails. Recovery restarts them.
            const preparation = { error: Option.none<unknown>() };
            preparingInstall = preparation;
@@ -62,7 +62,7 @@ index 6f1ca076759d9448c37304ddea5cb8f5b37cbdac..267b1df6d146994f13b7ae77a9276cd0
                Effect.forEach(
                  instances,
                  (instance) =>
-@@ -1222,6 +1235,16 @@ export const make = Effect.gen(function* () {
+@@ -1230,6 +1243,16 @@ export const make = Effect.gen(function* () {
              yield* handleUpdaterError(preparation.error.value);
              return { accepted: true, completed: false, failed: true };
            }
@@ -79,7 +79,7 @@ index 6f1ca076759d9448c37304ddea5cb8f5b37cbdac..267b1df6d146994f13b7ae77a9276cd0
            if (environment.platform === "darwin") yield* keepMacAppName;
            yield* electronUpdater.quitAndInstall({
              isSilent: true,
-@@ -1764,6 +1787,16 @@ export const make = Effect.gen(function* () {
+@@ -1783,6 +1806,16 @@ export const make = Effect.gen(function* () {
          if (preparingInstall) preparingInstall.error = Option.some(error);
          else runEffect(handleUpdaterError(error));
        });
